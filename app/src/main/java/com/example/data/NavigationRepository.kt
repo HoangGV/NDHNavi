@@ -7,12 +7,19 @@ import android.os.Build
 import com.example.ble.Esp32BleManager
 import com.example.ble.OledPacketEncoder
 import com.example.model.BleConnectionState
+import com.example.model.GeoPoint
 import com.example.model.HudSettings
 import com.example.model.ManeuverType
+import com.example.model.NavigationSourceMode
 import com.example.model.NavigationState
+import com.example.model.OsmRoute
+import com.example.model.PlaceSearchResult
 import com.example.model.TransmissionLogEntry
+import com.example.osm.OsmApiService
+import com.example.osm.OsmMiniMapProjector
 import com.example.parser.GoogleMapsNotificationParser
 import com.example.service.BleBridgeForegroundService
+import com.example.service.MapsNavigationListenerService
 import com.example.telemetry.GpsTelemetryTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,15 +61,40 @@ class NavigationRepository(private val appContext: Context) {
     private val _currentClock = MutableStateFlow(OledPacketEncoder.formatCurrentClock())
     val currentClock: StateFlow<String> = _currentClock.asStateFlow()
 
+    // Built-in free OSM routing & search states
+    private val _searchResults = MutableStateFlow<List<PlaceSearchResult>>(emptyList())
+    val searchResults: StateFlow<List<PlaceSearchResult>> = _searchResults.asStateFlow()
+
+    private val _isSearchingPlaces = MutableStateFlow(false)
+    val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces.asStateFlow()
+
+    private val _selectedDestination = MutableStateFlow<PlaceSearchResult?>(null)
+    val selectedDestination: StateFlow<PlaceSearchResult?> = _selectedDestination.asStateFlow()
+
+    private val _previewRoute = MutableStateFlow<OsmRoute?>(null)
+    val previewRoute: StateFlow<OsmRoute?> = _previewRoute.asStateFlow()
+
+    private val _isCalculatingRoute = MutableStateFlow(false)
+    val isCalculatingRoute: StateFlow<Boolean> = _isCalculatingRoute.asStateFlow()
+
+    private val _osmErrorMessage = MutableStateFlow<String?>(null)
+    val osmErrorMessage: StateFlow<String?> = _osmErrorMessage.asStateFlow()
+
+    private val _activeOsmRoute = MutableStateFlow<OsmRoute?>(null)
+    val activeOsmRoute: StateFlow<OsmRoute?> = _activeOsmRoute.asStateFlow()
+
     private var simulationJob: Job? = null
     private var simulationStepIndex = 0
     private var heartbeatJob: Job? = null
     private var clockJob: Job? = null
     private var lastSentPacket: String = ""
+    private var lastSentMiniMap: String = ""
+    private var lastGoogleMapsState: NavigationState? = null
 
-    private val demoRouteSteps: List<NavigationState> = listOf(
+    private val demoGoogleMapsSteps: List<NavigationState> = listOf(
         NavigationState(
             isNavigating = true,
+            isOsmMode = false,
             maneuver = ManeuverType.STRAIGHT,
             nextTurnDistance = "450 m",
             nextTurnDistanceMeters = 450,
@@ -81,6 +113,7 @@ class NavigationRepository(private val appContext: Context) {
         ),
         NavigationState(
             isNavigating = true,
+            isOsmMode = false,
             maneuver = ManeuverType.TURN_RIGHT,
             nextTurnDistance = "180 m",
             nextTurnDistanceMeters = 180,
@@ -99,6 +132,7 @@ class NavigationRepository(private val appContext: Context) {
         ),
         NavigationState(
             isNavigating = true,
+            isOsmMode = false,
             maneuver = ManeuverType.ROUNDABOUT,
             roundaboutExit = 2,
             nextTurnDistance = "120 m",
@@ -118,6 +152,7 @@ class NavigationRepository(private val appContext: Context) {
         ),
         NavigationState(
             isNavigating = true,
+            isOsmMode = false,
             maneuver = ManeuverType.SLIGHT_LEFT,
             nextTurnDistance = "300 m",
             nextTurnDistanceMeters = 300,
@@ -136,24 +171,7 @@ class NavigationRepository(private val appContext: Context) {
         ),
         NavigationState(
             isNavigating = true,
-            maneuver = ManeuverType.SHARP_LEFT,
-            nextTurnDistance = "90 m",
-            nextTurnDistanceMeters = 90,
-            instruction = "Quẹo gắt trái vào Đ. Trần Bạch Đằng",
-            streetName = "Đ. Trần Bạch Đằng",
-            remainingDistance = "500 m",
-            remainingDistanceMeters = 500,
-            initialTotalDistanceMeters = 5200,
-            traveledDistance = "4.7 km",
-            traveledDistanceMeters = 4700,
-            progressPercent = 90,
-            remainingTime = "2m",
-            eta = "14:44",
-            speedKmh = 22,
-            isSimulation = true
-        ),
-        NavigationState(
-            isNavigating = true,
+            isOsmMode = false,
             maneuver = ManeuverType.ARRIVE,
             nextTurnDistance = "20 m",
             nextTurnDistanceMeters = 20,
@@ -173,17 +191,26 @@ class NavigationRepository(private val appContext: Context) {
     )
 
     init {
-        appendLog("SYS", "NDH Navi sẵn sàng. Cấp quyền Thông báo & kết nối ESP32-C3 BLE trong Cài đặt.")
+        appendLog("SYS", "NDH Navi sẵn sàng.")
 
         scope.launch {
+            var prevMode: NavigationSourceMode? = null
             settingsRepository.settingsFlow.collect { newSettings ->
                 _settings.value = newSettings
                 bleManager.updateSettings(newSettings)
-                if (newSettings.gpsTelemetryEnabled && gpsTracker.hasLocationPermission()) {
+
+                val needGps = newSettings.gpsTelemetryEnabled ||
+                    newSettings.navigationSourceMode == NavigationSourceMode.OSM_MINIMAP
+                if (needGps && gpsTracker.hasLocationPermission()) {
                     gpsTracker.start()
-                } else {
+                } else if (!newSettings.gpsTelemetryEnabled && _activeOsmRoute.value == null) {
                     gpsTracker.stop()
                 }
+
+                if (prevMode != null && prevMode != newSettings.navigationSourceMode) {
+                    onNavigationModeChanged(newSettings.navigationSourceMode)
+                }
+                prevMode = newSettings.navigationSourceMode
             }
         }
 
@@ -194,6 +221,7 @@ class NavigationRepository(private val appContext: Context) {
                     is BleConnectionState.Connected -> {
                         settingsRepository.saveLastConnectedDevice(state.address, state.deviceName)
                         startBridgeForegroundService()
+                        sendOrientationPacket()
                         transmitCurrentState(force = true)
                     }
                     is BleConnectionState.Disconnected, is BleConnectionState.Error -> {
@@ -204,22 +232,42 @@ class NavigationRepository(private val appContext: Context) {
             }
         }
 
-        // Update GPS speed / odometer into active real navigation or standby speed display
+        // Live GPS position & speed updates -> drive active OSM navigation OR Google Maps speed
         scope.launch {
-            combine(gpsTracker.speedKmh, gpsTracker.traveledMeters) { spd, dist ->
-                spd to dist
-            }.collect { (spd, dist) ->
-                val cur = _navigationState.value
-                if (!cur.isSimulation) {
-                    if (cur.isNavigating) {
-                        val effectiveTraveled = maxOf(cur.traveledDistanceMeters, dist)
+            combine(
+                gpsTracker.currentLocation,
+                gpsTracker.bearingDegrees,
+                gpsTracker.speedKmh,
+                gpsTracker.traveledMeters
+            ) { loc, bearing, spd, dist ->
+                GpsSnapshot(loc, bearing, spd, dist)
+            }.collect { gps ->
+                val activeRoute = _activeOsmRoute.value
+                if (_settings.value.isOsmMiniMapDefault && activeRoute != null && !_isSimulating.value) {
+                    val pos = gps.location ?: activeRoute.origin
+                    val updated = OsmMiniMapProjector.computeNavigationState(
+                        route = activeRoute,
+                        vehiclePos = pos,
+                        gpsBearingDeg = gps.bearing,
+                        speedKmh = gps.speedKmh,
+                        isSimulation = false
+                    )
+                    _navigationState.value = updated
+                    transmitCurrentState(force = false)
+                } else if (!_isSimulating.value) {
+                    val cur = _navigationState.value
+                    if (cur.isNavigating && !cur.isOsmMode) {
+                        val effectiveTraveled = maxOf(cur.traveledDistanceMeters, gps.traveledMeters)
                         _navigationState.value = cur.copy(
-                            speedKmh = spd,
+                            speedKmh = gps.speedKmh,
                             traveledDistanceMeters = effectiveTraveled,
                             traveledDistance = GoogleMapsNotificationParser.formatMeters(effectiveTraveled)
                         )
-                    } else {
-                        _navigationState.value = cur.copy(speedKmh = spd)
+                    } else if (!cur.isNavigating) {
+                        _navigationState.value = cur.copy(
+                            speedKmh = gps.speedKmh,
+                            vehiclePosition = gps.location
+                        )
                     }
                 }
             }
@@ -229,16 +277,174 @@ class NavigationRepository(private val appContext: Context) {
         startHeartbeatLoop()
     }
 
+    private data class GpsSnapshot(
+        val location: GeoPoint?,
+        val bearing: Float?,
+        val speedKmh: Int?,
+        val traveledMeters: Int
+    )
+
+    private fun onNavigationModeChanged(newMode: NavigationSourceMode) {
+        if (_isSimulating.value) {
+            stopSimulation()
+        }
+        sendOrientationPacket()
+        if (newMode == NavigationSourceMode.GOOGLE_MAPS) {
+            _activeOsmRoute.value = null
+            // Immediately display any active Google Maps notification even without ESP32
+            val cached = lastGoogleMapsState
+            if (cached != null && cached.isNavigating) {
+                _navigationState.value = cached
+            } else {
+                _navigationState.value = NavigationState(isNavigating = false, isOsmMode = false)
+            }
+            MapsNavigationListenerService.pullActiveMapsNotifications()
+        } else {
+            // Switched to OSM Mini-Map mode
+            val route = _activeOsmRoute.value
+            if (route != null) {
+                val pos = gpsTracker.currentLocation.value ?: route.origin
+                _navigationState.value = OsmMiniMapProjector.computeNavigationState(
+                    route = route,
+                    vehiclePos = pos,
+                    gpsBearingDeg = gpsTracker.bearingDegrees.value,
+                    speedKmh = gpsTracker.speedKmh.value
+                )
+            } else {
+                _navigationState.value = NavigationState(
+                    isNavigating = false,
+                    isOsmMode = true,
+                    speedKmh = gpsTracker.speedKmh.value,
+                    vehiclePosition = gpsTracker.currentLocation.value
+                )
+            }
+        }
+        transmitCurrentState(force = true)
+    }
+
     fun setNotificationListenerConnected(connected: Boolean) {
         if (_isNotificationListenerConnected.value != connected) {
             _isNotificationListenerConnected.value = connected
-            appendLog(
-                "SYS",
-                if (connected) "Đã kết nối lắng nghe thông báo Google Maps"
-                else "Dịch vụ đọc thông báo đã ngắt"
-            )
         }
     }
+
+    fun pullActiveGoogleMapsNotification() {
+        MapsNavigationListenerService.pullActiveMapsNotifications()
+    }
+
+    // --- Built-in Free OSM Search & Turn-by-Turn Navigation ---
+
+    fun searchOsmPlaces(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _searchResults.value = emptyList()
+            _osmErrorMessage.value = null
+            return
+        }
+        scope.launch {
+            _isSearchingPlaces.value = true
+            _osmErrorMessage.value = null
+            val bias = gpsTracker.currentLocation.value ?: gpsTracker.seedLastKnownLocation()
+                ?: DEFAULT_FALLBACK_ORIGIN
+            val results = OsmApiService.searchPlaces(trimmed, bias)
+            _searchResults.value = results
+            if (results.isEmpty()) {
+                _osmErrorMessage.value = "NOT_FOUND"
+            }
+            _isSearchingPlaces.value = false
+        }
+    }
+
+    fun clearOsmSearchResults() {
+        _searchResults.value = emptyList()
+    }
+
+    fun selectOsmDestination(place: PlaceSearchResult) {
+        _selectedDestination.value = place
+        _searchResults.value = emptyList()
+        _osmErrorMessage.value = null
+        calculatePreviewRoute(place.point, place.shortName)
+    }
+
+    fun selectDestinationByMapTap(point: GeoPoint) {
+        scope.launch {
+            val fallbackName = String.format(java.util.Locale.US, "%.4f, %.4f", point.lat, point.lon)
+            val resolvedName = OsmApiService.reverseGeocode(point) ?: fallbackName
+            val place = PlaceSearchResult(
+                displayName = resolvedName,
+                shortName = resolvedName,
+                subtitle = fallbackName,
+                point = point
+            )
+            _selectedDestination.value = place
+            _searchResults.value = emptyList()
+            calculatePreviewRoute(point, resolvedName)
+        }
+    }
+
+    private fun calculatePreviewRoute(destination: GeoPoint, destName: String) {
+        scope.launch {
+            _isCalculatingRoute.value = true
+            _osmErrorMessage.value = null
+            val origin = gpsTracker.currentLocation.value
+                ?: gpsTracker.seedLastKnownLocation()
+                ?: DEFAULT_FALLBACK_ORIGIN
+            val route = OsmApiService.fetchRoute(origin, destination, destName)
+            if (route != null) {
+                _previewRoute.value = route
+            } else {
+                _previewRoute.value = null
+                _osmErrorMessage.value = "ROUTE_ERROR"
+            }
+            _isCalculatingRoute.value = false
+        }
+    }
+
+    fun startOsmNavigation() {
+        val route = _previewRoute.value ?: return
+        if (_isSimulating.value) stopSimulation()
+        _activeOsmRoute.value = route
+        if (gpsTracker.hasLocationPermission()) {
+            gpsTracker.start()
+        }
+        val currentLoc = gpsTracker.currentLocation.value
+        val startPos = if (currentLoc != null && OsmMiniMapProjector.isPointNearPolyline(route.polyline, currentLoc, 500.0)) {
+            currentLoc
+        } else {
+            route.origin
+        }
+        val state = OsmMiniMapProjector.computeNavigationState(
+            route = route,
+            vehiclePos = startPos,
+            gpsBearingDeg = gpsTracker.bearingDegrees.value,
+            speedKmh = gpsTracker.speedKmh.value,
+            isSimulation = false
+        )
+        _navigationState.value = state
+        sendOrientationPacket()
+        transmitCurrentState(force = true)
+    }
+
+    fun stopOsmNavigation() {
+        if (_isSimulating.value) stopSimulation()
+        _activeOsmRoute.value = null
+        _navigationState.value = NavigationState(
+            isNavigating = false,
+            isOsmMode = true,
+            speedKmh = gpsTracker.speedKmh.value,
+            vehiclePosition = gpsTracker.currentLocation.value
+        )
+        transmitCurrentState(force = true)
+    }
+
+    fun clearSelectedDestination() {
+        stopOsmNavigation()
+        _selectedDestination.value = null
+        _previewRoute.value = null
+        _osmErrorMessage.value = null
+    }
+
+    // --- Google Maps Notification Listener (works WITHOUT ESP32 connected!) ---
 
     fun onGoogleMapsNotification(
         packageName: String,
@@ -246,6 +452,7 @@ class NavigationRepository(private val appContext: Context) {
         text: String,
         subText: String,
         bigText: String,
+        extraLines: List<String> = emptyList(),
         largeIcon: Bitmap?
     ) {
         val parsed = GoogleMapsNotificationParser.parse(
@@ -254,18 +461,27 @@ class NavigationRepository(private val appContext: Context) {
             text = text,
             subText = subText,
             bigText = bigText,
+            extraLines = extraLines,
             largeIcon = largeIcon,
-            previousState = _navigationState.value,
+            previousState = lastGoogleMapsState ?: _navigationState.value,
             gpsTraveledMeters = if (_settings.value.gpsTelemetryEnabled) gpsTracker.traveledMeters.value else null,
             gpsSpeedKmh = if (_settings.value.gpsTelemetryEnabled) gpsTracker.speedKmh.value else null
         ) ?: return
+
+        lastGoogleMapsState = parsed
+
+        // Only push to UI if Google Maps mode is active (when OSM mode is OFF in Settings)
+        if (_settings.value.navigationSourceMode != NavigationSourceMode.GOOGLE_MAPS) {
+            return
+        }
 
         if (_isSimulating.value) {
             stopSimulation()
         }
 
         val prev = _navigationState.value
-        val changed = prev.maneuver != parsed.maneuver ||
+        val changed = !prev.isNavigating ||
+            prev.maneuver != parsed.maneuver ||
             prev.nextTurnDistance != parsed.nextTurnDistance ||
             prev.streetName != parsed.streetName ||
             prev.remainingDistance != parsed.remainingDistance ||
@@ -282,28 +498,59 @@ class NavigationRepository(private val appContext: Context) {
     }
 
     fun onGoogleMapsNotificationRemoved() {
+        lastGoogleMapsState = null
         if (_isSimulating.value) return
+        if (_settings.value.navigationSourceMode != NavigationSourceMode.GOOGLE_MAPS) return
         if (_navigationState.value.isNavigating) {
-            _navigationState.value = NavigationState(isNavigating = false, updatedAtMillis = System.currentTimeMillis())
+            _navigationState.value = NavigationState(
+                isNavigating = false,
+                isOsmMode = false,
+                updatedAtMillis = System.currentTimeMillis()
+            )
             appendLog("MAP", "Google Maps đã kết thúc dẫn đường")
             transmitCurrentState(force = true)
         }
     }
 
+    // --- Demo Simulation (supports BOTH OSM Mini-Map Portrait & Google Maps Landscape!) ---
+
     fun startSimulation() {
         if (_isSimulating.value) return
         _isSimulating.value = true
         simulationStepIndex = 0
-        appendLog("SYS", "Bắt đầu mô phỏng lộ trình dẫn đường Google Maps")
         simulationJob?.cancel()
-        simulationJob = scope.launch {
-            while (_isSimulating.value) {
-                val step = demoRouteSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
-                _navigationState.value = step
-                appendLog("MAP", "[Mô phỏng] ${step.maneuver.labelVi} ${step.nextTurnDistance} - ${step.streetName}")
-                transmitCurrentState(force = true)
-                delay(4500L)
-                simulationStepIndex = (simulationStepIndex + 1) % demoRouteSteps.size
+
+        if (_settings.value.isOsmMiniMapDefault) {
+            val demoRoute = _activeOsmRoute.value ?: _previewRoute.value ?: OsmMiniMapProjector.buildDefaultDemoRoute()
+            _activeOsmRoute.value = demoRoute
+            if (_previewRoute.value == null) _previewRoute.value = demoRoute
+            simulationJob = scope.launch {
+                val totalPts = demoRoute.polyline.size
+                while (_isSimulating.value && _settings.value.isOsmMiniMapDefault) {
+                    val idx = simulationStepIndex.coerceIn(0, totalPts - 1)
+                    val spd = OsmMiniMapProjector.interpolateSpeedDemo(idx, totalPts)
+                    val state = OsmMiniMapProjector.computeNavigationState(
+                        route = demoRoute,
+                        vehiclePos = demoRoute.polyline[idx],
+                        speedKmh = spd,
+                        forcedPolylineIndex = idx,
+                        isSimulation = true
+                    )
+                    _navigationState.value = state
+                    transmitCurrentState(force = true)
+                    delay(1200L)
+                    simulationStepIndex = (simulationStepIndex + 1) % totalPts
+                }
+            }
+        } else {
+            simulationJob = scope.launch {
+                while (_isSimulating.value && !_settings.value.isOsmMiniMapDefault) {
+                    val step = demoGoogleMapsSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
+                    _navigationState.value = step
+                    transmitCurrentState(force = true)
+                    delay(4000L)
+                    simulationStepIndex = (simulationStepIndex + 1) % demoGoogleMapsSteps.size
+                }
             }
         }
     }
@@ -313,23 +560,56 @@ class NavigationRepository(private val appContext: Context) {
         _isSimulating.value = false
         simulationJob?.cancel()
         simulationJob = null
-        _navigationState.value = NavigationState(isNavigating = false, updatedAtMillis = System.currentTimeMillis())
-        appendLog("SYS", "Đã tắt chế độ mô phỏng")
+        val isOsm = _settings.value.isOsmMiniMapDefault
+        if (isOsm && _previewRoute.value == null) {
+            _activeOsmRoute.value = null
+        }
+        _navigationState.value = NavigationState(
+            isNavigating = false,
+            isOsmMode = isOsm,
+            speedKmh = gpsTracker.speedKmh.value,
+            vehiclePosition = gpsTracker.currentLocation.value,
+            updatedAtMillis = System.currentTimeMillis()
+        )
         transmitCurrentState(force = true)
     }
 
     fun stepSimulationNext() {
-        if (!_isSimulating.value) {
-            _isSimulating.value = true
-            simulationStepIndex = 0
+        if (_settings.value.isOsmMiniMapDefault) {
+            val demoRoute = _activeOsmRoute.value ?: _previewRoute.value ?: OsmMiniMapProjector.buildDefaultDemoRoute()
+            _activeOsmRoute.value = demoRoute
+            if (_previewRoute.value == null) _previewRoute.value = demoRoute
+            val totalPts = demoRoute.polyline.size
+            val jump = (totalPts / 6).coerceAtLeast(1)
+            if (!_isSimulating.value) {
+                _isSimulating.value = true
+                simulationStepIndex = 0
+            } else {
+                simulationStepIndex = (simulationStepIndex + jump) % totalPts
+            }
+            simulationJob?.cancel()
+            val idx = simulationStepIndex.coerceIn(0, totalPts - 1)
+            val state = OsmMiniMapProjector.computeNavigationState(
+                route = demoRoute,
+                vehiclePos = demoRoute.polyline[idx],
+                speedKmh = OsmMiniMapProjector.interpolateSpeedDemo(idx, totalPts),
+                forcedPolylineIndex = idx,
+                isSimulation = true
+            )
+            _navigationState.value = state
+            transmitCurrentState(force = true)
         } else {
-            simulationStepIndex = (simulationStepIndex + 1) % demoRouteSteps.size
+            if (!_isSimulating.value) {
+                _isSimulating.value = true
+                simulationStepIndex = 0
+            } else {
+                simulationStepIndex = (simulationStepIndex + 1) % demoGoogleMapsSteps.size
+            }
+            simulationJob?.cancel()
+            val step = demoGoogleMapsSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
+            _navigationState.value = step
+            transmitCurrentState(force = true)
         }
-        simulationJob?.cancel()
-        val step = demoRouteSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
-        _navigationState.value = step
-        appendLog("MAP", "[Bước ${simulationStepIndex + 1}/${demoRouteSteps.size}] ${step.maneuver.labelVi} ${step.nextTurnDistance}")
-        transmitCurrentState(force = true)
     }
 
     fun resetTraveledDistance() {
@@ -341,18 +621,33 @@ class NavigationRepository(private val appContext: Context) {
             traveledDistance = "0 m",
             progressPercent = 0
         )
-        appendLog("SYS", "Đã đặt lại quãng đường đã đi về 0 m")
         transmitCurrentState(force = true)
     }
 
-    fun transmitCurrentState(force: Boolean = true): String {
-        val packet = OledPacketEncoder.encode(_navigationState.value, _settings.value, _currentClock.value)
-        if (!force && packet == lastSentPacket) return packet
+    private fun sendOrientationPacket() {
         if (bleManager.connectionState.value is BleConnectionState.Connected) {
-            val ok = bleManager.sendPayload(packet)
-            if (ok) {
-                lastSentPacket = packet
-                appendLog("TX", packet.trim())
+            bleManager.sendPayload(OledPacketEncoder.encodeOrientationPacket(_settings.value.navigationSourceMode))
+        }
+    }
+
+    fun transmitCurrentState(force: Boolean = true): String {
+        val state = _navigationState.value
+        val cfg = _settings.value
+        val packet = OledPacketEncoder.encode(state, cfg, _currentClock.value)
+        if (bleManager.connectionState.value is BleConnectionState.Connected) {
+            if (force || packet != lastSentPacket) {
+                val ok = bleManager.sendPayload(packet)
+                if (ok) {
+                    lastSentPacket = packet
+                }
+            }
+            if (cfg.isOsmMiniMapDefault && state.isNavigating) {
+                val mapPacket = OledPacketEncoder.encodeMiniMapPacket(state)
+                if (mapPacket != null && (force || mapPacket != lastSentMiniMap)) {
+                    if (bleManager.sendPayload(mapPacket)) {
+                        lastSentMiniMap = mapPacket
+                    }
+                }
             }
         }
         return packet
@@ -375,9 +670,7 @@ class NavigationRepository(private val appContext: Context) {
                 val intervalSec = _settings.value.heartbeatSeconds.coerceIn(1, 30)
                 delay(intervalSec * 1000L)
                 if (bleManager.connectionState.value is BleConnectionState.Connected) {
-                    val packet = OledPacketEncoder.encode(_navigationState.value, _settings.value, _currentClock.value)
-                    bleManager.sendPayload(packet)
-                    lastSentPacket = packet
+                    transmitCurrentState(force = true)
                 }
             }
         }
@@ -411,5 +704,10 @@ class NavigationRepository(private val appContext: Context) {
 
     fun clearLogs() {
         _logs.value = emptyList()
+    }
+
+    companion object {
+        // Default fallback origin (Ho Chi Minh City center) if GPS fix is not yet available
+        val DEFAULT_FALLBACK_ORIGIN = GeoPoint(10.7769, 106.7009)
     }
 }

@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.example.model.GeoPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,12 @@ class GpsTelemetryTracker(private val context: Context) {
     private val _traveledMeters = MutableStateFlow(0)
     val traveledMeters: StateFlow<Int> = _traveledMeters.asStateFlow()
 
+    private val _currentLocation = MutableStateFlow<GeoPoint?>(null)
+    val currentLocation: StateFlow<GeoPoint?> = _currentLocation.asStateFlow()
+
+    private val _bearingDegrees = MutableStateFlow<Float?>(null)
+    val bearingDegrees: StateFlow<Float?> = _bearingDegrees.asStateFlow()
+
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
@@ -34,20 +41,43 @@ class GpsTelemetryTracker(private val context: Context) {
 
     fun hasLocationPermission(): Boolean {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+    }
+
+    @SuppressLint("MissingPermission")
+    fun seedLastKnownLocation(): GeoPoint? {
+        if (!hasLocationPermission()) return null
+        val lm = locationManager ?: return null
+        val best = runCatching {
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                .maxByOrNull { it.time }
+        }.getOrNull()
+        if (best != null) {
+            val pt = GeoPoint(best.latitude, best.longitude)
+            _currentLocation.value = pt
+            return pt
+        }
+        return _currentLocation.value
     }
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             val prev = lastLocation
-            if (prev != null && location.accuracy <= 35f) {
+            if (prev != null && location.accuracy <= 45f) {
                 val delta = prev.distanceTo(location)
-                if (delta in 1.5f..150f) {
+                if (delta in 1.5f..180f) {
                     totalDistanceMeters += delta
                     _traveledMeters.value = totalDistanceMeters.roundToInt()
                 }
             }
             lastLocation = location
+            _currentLocation.value = GeoPoint(location.latitude, location.longitude)
+            if (location.hasBearing() && location.bearing != 0f) {
+                _bearingDegrees.value = location.bearing
+            }
             if (location.hasSpeed()) {
                 val kmh = (location.speed * 3.6f).roundToInt().coerceAtLeast(0)
                 _speedKmh.value = kmh
@@ -62,27 +92,33 @@ class GpsTelemetryTracker(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun start() {
-        if (_isRunning.value || !hasLocationPermission()) return
+        if (!hasLocationPermission()) return
+        seedLastKnownLocation()
+        if (_isRunning.value) return
         val lm = locationManager ?: return
         runCatching {
+            var requested = false
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     1000L,
-                    2f,
+                    1.5f,
                     locationListener,
                     Looper.getMainLooper()
                 )
-            } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                requested = true
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    2000L,
+                    2500L,
                     5f,
                     locationListener,
                     Looper.getMainLooper()
                 )
+                requested = true
             }
-            _isRunning.value = true
+            if (requested) _isRunning.value = true
         }
     }
 

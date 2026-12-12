@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,47 +19,104 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.NearMe
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.model.BleConnectionState
+import com.example.data.NavigationRepository
+import com.example.model.GeoPoint
 import com.example.model.HudSettings
 import com.example.model.NavigationState
+import com.example.model.OsmRoute
+import com.example.model.PlaceSearchResult
+import com.example.parser.GoogleMapsNotificationParser
 import com.example.ui.components.ManeuverCanvasIcon
+import com.example.ui.components.OsmInteractiveMap
 import com.example.ui.components.TftDisplayPreviewCard
 import com.example.ui.i18n.LocalAppStrings
 
 /**
  * Modern Editorial Minimalism Home Screen.
- * Displays strictly essential map navigation telemetry and the landscape 160x128 TFT 1.8" ST7735S simulator.
+ * - Top: Pure TFT 1.8" ST7735S simulator (Portrait 128x160 in OSM Mini-Map mode, Landscape 160x128 in Google Maps mode)
+ *        with zero decorative labels around the screen.
+ * - Middle (OSM Mode): Free destination search, interactive OSM map verification, and Start ("Xuất phát") button.
+ * - Bottom: Essential map direction & trip telemetry.
  */
 @Composable
 fun HudDashboardScreen(
     navigationState: NavigationState,
-    bleState: BleConnectionState,
     settings: HudSettings,
     currentClock: String,
+    isSimulating: Boolean,
+    hasNotificationAccess: Boolean,
+    searchResults: List<PlaceSearchResult>,
+    isSearchingPlaces: Boolean,
+    selectedDestination: PlaceSearchResult?,
+    previewRoute: OsmRoute?,
+    isCalculatingRoute: Boolean,
+    osmErrorMessage: String?,
+    activeOsmRoute: OsmRoute?,
+    currentLocation: GeoPoint?,
+    onSearchPlaces: (String) -> Unit,
+    onSelectDestination: (PlaceSearchResult) -> Unit,
+    onMapTap: (GeoPoint) -> Unit,
+    onStartOsmNavigation: () -> Unit,
+    onStopOsmNavigation: () -> Unit,
+    onClearDestination: () -> Unit,
+    onToggleSimulation: () -> Unit,
+    onRefreshGoogleMaps: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val focusManager = LocalFocusManager.current
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    val isOsmMode = settings.isOsmMiniMapDefault
+    val displayedRoute = activeOsmRoute ?: previewRoute
+    val mapCenter = navigationState.vehiclePosition
+        ?: displayedRoute?.destination
+        ?: selectedDestination?.point
+        ?: currentLocation
+        ?: NavigationRepository.DEFAULT_FALLBACK_ORIGIN
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -69,21 +127,313 @@ fun HudDashboardScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
                 .testTag("home_dashboard_list"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 1. Hero Landscape 160x128 TFT 1.8" ST7735S Simulator
+            // 1. Pure TFT 1.8" ST7735S Display Simulator (ZERO decorative labels/branding around it)
             item {
                 TftDisplayPreviewCard(
                     navigationState = navigationState,
-                    bleState = bleState,
                     currentClock = currentClock,
                     language = settings.language,
-                    stripDiacritics = settings.stripVietnameseDiacritics
+                    stripDiacritics = settings.stripVietnameseDiacritics,
+                    isPortraitOsmMode = isOsmMode
                 )
             }
 
-            // 2. Primary Direction & Street Editorial Card
+            // 2. Built-in 100% Free OSM Destination Search, Map Check & "Xuất phát" (Start)
+            if (isOsmMode) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .testTag("osm_planner_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // Search Bar Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = {
+                                        Text(
+                                            text = strings.osmSearchPlaceholder,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty() || selectedDestination != null) {
+                                            IconButton(
+                                                onClick = {
+                                                    searchQuery = ""
+                                                    onClearDestination()
+                                                },
+                                                modifier = Modifier.testTag("osm_clear_search_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Clear"
+                                                )
+                                            }
+                                        }
+                                    },
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = {
+                                            focusManager.clearFocus()
+                                            onSearchPlaces(searchQuery)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("osm_destination_input")
+                                )
+
+                                Button(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onSearchPlaces(searchQuery)
+                                    },
+                                    enabled = searchQuery.trim().length >= 2 && !isSearchingPlaces,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                    modifier = Modifier
+                                        .height(54.dp)
+                                        .testTag("osm_search_button")
+                                ) {
+                                    if (isSearchingPlaces) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = strings.osmSearchAction,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Search Results List
+                            if (searchResults.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        searchResults.forEachIndexed { idx, place ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        searchQuery = place.shortName
+                                                        focusManager.clearFocus()
+                                                        onSelectDestination(place)
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                                                    .testTag("osm_search_result_$idx"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Place,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = place.shortName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (place.subtitle.isNotBlank()) {
+                                                        Text(
+                                                            text = place.subtitle,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (idx < searchResults.lastIndex) {
+                                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Error / Status Banner
+                            if (isCalculatingRoute) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = strings.osmCalculatingRoute,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else if (osmErrorMessage != null) {
+                                Text(
+                                    text = when (osmErrorMessage) {
+                                        "NOT_FOUND" -> strings.osmNotFound
+                                        else -> strings.osmRouteError
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                )
+                            }
+
+                            // Interactive Free OSM Map (verify destination & route or tap to pick)
+                            OsmInteractiveMap(
+                                centerPoint = mapCenter,
+                                originPoint = displayedRoute?.origin ?: currentLocation,
+                                destinationPoint = displayedRoute?.destination ?: selectedDestination?.point,
+                                route = displayedRoute,
+                                vehiclePoint = navigationState.vehiclePosition,
+                                vehicleHeadingDeg = navigationState.vehicleHeadingDeg,
+                                isNavigating = navigationState.isNavigating,
+                                onMapTap = onMapTap
+                            )
+
+                            // Route Verification Bar & Start ("Xuất phát") / Stop / Simulate Controls
+                            if (displayedRoute != null) {
+                                val distLabel = GoogleMapsNotificationParser.formatMeters(displayedRoute.totalDistanceMeters)
+                                val timeLabel = GoogleMapsNotificationParser.formatDurationSeconds(displayedRoute.totalDurationSeconds)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayedRoute.destinationName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = strings.osmRouteSummary(distLabel, timeLabel),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    val isActivelyGuiding = activeOsmRoute != null && navigationState.isNavigating
+                                    if (!isActivelyGuiding) {
+                                        Button(
+                                            onClick = onStartOsmNavigation,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1.25f)
+                                                .height(48.dp)
+                                                .testTag("osm_start_navigation_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Navigation,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(strings.btnStartNavigation, maxLines = 1)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = onStopOsmNavigation,
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1.1f)
+                                                .height(48.dp)
+                                                .testTag("osm_stop_navigation_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Stop,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(strings.btnStopNavigation, maxLines = 1)
+                                        }
+                                    }
+
+                                    FilledTonalButton(
+                                        onClick = onToggleSimulation,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("osm_simulate_route_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSimulating) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isSimulating) strings.btnStopSimulate else strings.btnSimulateRoute,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = strings.osmTapMapHint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Primary Direction & Street Editorial Card
             item {
                 EditorialSectionLabel(text = strings.sectionDirection)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -99,95 +449,120 @@ fun HudDashboardScreen(
                         )
                         .testTag("direction_summary_card")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ManeuverCanvasIcon(
-                                maneuver = navigationState.maneuver,
-                                roundaboutExit = navigationState.roundaboutExit,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ManeuverCanvasIcon(
+                                    maneuver = navigationState.maneuver,
+                                    roundaboutExit = navigationState.roundaboutExit,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
 
-                        Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(16.dp))
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            if (navigationState.isNavigating) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = navigationState.maneuver.label(settings.language),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    navigationState.roundaboutExit?.let { exit ->
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
-                                            Text(
-                                                text = strings.roundAboutExitLabel(exit),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (navigationState.isNavigating) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = navigationState.maneuver.label(settings.language),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        navigationState.roundaboutExit?.let { exit ->
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = strings.roundAboutExitLabel(exit),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = navigationState.streetName.ifBlank { navigationState.instruction },
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (navigationState.instruction.isNotBlank() &&
-                                    navigationState.instruction != navigationState.streetName
-                                ) {
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = navigationState.instruction,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = navigationState.streetName.ifBlank { navigationState.instruction },
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (navigationState.instruction.isNotBlank() &&
+                                        navigationState.instruction != navigationState.streetName
+                                    ) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = navigationState.instruction,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = strings.homeIdleTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isOsmMode) strings.homeIdleHintOsm else strings.homeIdleHintMaps,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            } else {
-                                Text(
-                                    text = strings.homeIdleTitle,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                            }
+                        }
+
+                        // In Google Maps mode when idle & permission granted, offer 1-tap refresh from active notifications
+                        if (!isOsmMode && !navigationState.isNavigating && hasNotificationAccess) {
+                            OutlinedButton(
+                                onClick = onRefreshGoogleMaps,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("refresh_google_maps_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = strings.homeIdleHint,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(strings.btnRefreshMaps)
                             }
                         }
                     }
                 }
             }
 
-            // 3. Essential Navigation Telemetry Grid
+            // 4. Essential Navigation Telemetry Grid
             item {
                 EditorialSectionLabel(text = strings.sectionTelemetry)
                 Spacer(modifier = Modifier.height(8.dp))

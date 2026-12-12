@@ -37,6 +37,7 @@ import com.example.model.AppLanguage
 import com.example.model.BleConnectionState
 import com.example.model.BleDeviceItem
 import com.example.model.HudSettings
+import com.example.model.NavigationSourceMode
 import com.example.ui.components.BleSettingsSection
 import com.example.ui.i18n.LocalAppStrings
 
@@ -51,6 +52,7 @@ fun SettingsScreen(
     hasBlePermissions: Boolean,
     isBluetoothEnabled: Boolean,
     hasLocationPermission: Boolean,
+    onNavigationSourceModeChange: (NavigationSourceMode) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -85,7 +87,31 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Connect Google Maps
+            // 1. Navigation Mode: Built-in Free OSM Mini-Map (Default Portrait 128x160) vs Google Maps (Landscape 160x128)
+            item {
+                SettingsSectionHeader(text = strings.settingsSectionNavMode)
+                Spacer(modifier = Modifier.height(8.dp))
+                EditorialSettingsCard {
+                    SettingsSwitchRow(
+                        title = strings.osmModeTitle,
+                        subtitle = if (settings.isOsmMiniMapDefault) {
+                            strings.osmModeSubOn
+                        } else {
+                            strings.osmModeSubOff
+                        },
+                        checked = settings.isOsmMiniMapDefault,
+                        onCheckedChange = { enabled ->
+                            onNavigationSourceModeChange(
+                                if (enabled) NavigationSourceMode.OSM_MINIMAP
+                                else NavigationSourceMode.GOOGLE_MAPS
+                            )
+                        },
+                        testTag = "osm_navigation_mode_switch"
+                    )
+                }
+            }
+
+            // 2. Connect Google Maps (for when OSM mode is turned OFF)
             item {
                 SettingsSectionHeader(text = strings.settingsSectionMap)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -141,7 +167,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Bluetooth BLE (ESP32-C3 SuperMini)
+            // 3. Bluetooth BLE (ESP32-C3 SuperMini)
             item {
                 SettingsSectionHeader(text = strings.settingsSectionBle)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -164,7 +190,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 3. TFT Display Demo Mode
+            // 4. TFT Display Demo Mode
             item {
                 SettingsSectionHeader(text = strings.settingsSectionDemo)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -212,7 +238,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Speed Reading (GPS)
+            // 5. Speed Reading (GPS)
             item {
                 SettingsSectionHeader(text = strings.settingsSectionSpeed)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -231,7 +257,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Language & Appearance (Light default / Dark toggle)
+            // 6. Language & Appearance (Light default / Dark toggle)
             item {
                 SettingsSectionHeader(text = strings.settingsSectionGeneral)
                 Spacer(modifier = Modifier.height(8.dp))

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_ndh_navi_foreground_1797063064322"
+        android:drawable="@drawable/ic_ndh_app_icon"
         android:gravity="center" />
 </layer-list>

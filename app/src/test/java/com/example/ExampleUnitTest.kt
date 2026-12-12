@@ -6,7 +6,9 @@ import com.example.firmware.FirmwareTemplateMode
 import com.example.model.AppLanguage
 import com.example.model.HudSettings
 import com.example.model.ManeuverType
+import com.example.model.NavigationSourceMode
 import com.example.model.PacketFormat
+import com.example.osm.OsmMiniMapProjector
 import com.example.parser.GoogleMapsNotificationParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +66,29 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun parseModernGoogleMapsRemoteViewsLines_andDotSeparatedSummary() {
+        val parsed = GoogleMapsNotificationParser.parse(
+            packageName = GoogleMapsNotificationParser.GOOGLE_MAPS_PACKAGE,
+            title = "",
+            text = "",
+            subText = "",
+            bigText = "",
+            extraLines = listOf(
+                "250 m",
+                "Rẽ trái vào Võ Văn Kiệt",
+                "12 phút · 3,4 km · 14:42"
+            )
+        )
+        assertNotNull(parsed)
+        assertEquals(ManeuverType.TURN_LEFT, parsed!!.maneuver)
+        assertEquals("250 m", parsed.nextTurnDistance)
+        assertEquals("Võ Văn Kiệt", parsed.streetName)
+        assertEquals("3.4 km", parsed.remainingDistance)
+        assertEquals("12m", parsed.remainingTime)
+        assertEquals("14:42", parsed.eta)
+    }
+
+    @Test
     fun parseEnglishMapsNotification_detectsSharpLeftAndArrived() {
         val sharp = GoogleMapsNotificationParser.parse(
             packageName = GoogleMapsNotificationParser.GOOGLE_MAPS_PACKAGE,
@@ -89,17 +114,52 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun firmwareSketch_targetsEsp32C3AndSt7735Landscape() {
+    fun osmMiniMapProjector_andBleMiniMapPacketEncoding() {
+        val route = OsmMiniMapProjector.buildDefaultDemoRoute()
+        assertTrue(route.polyline.size >= 10)
+        assertTrue(route.sideRoads.isNotEmpty())
+
+        val navState = OsmMiniMapProjector.computeNavigationState(
+            route = route,
+            vehiclePos = route.polyline[8],
+            speedKmh = 35,
+            forcedPolylineIndex = 8,
+            isSimulation = true
+        )
+        assertTrue(navState.isNavigating)
+        assertTrue(navState.isOsmMode)
+        assertTrue(navState.miniMapPolyline.size >= 2)
+        assertTrue(navState.miniMapSideRoads.isNotEmpty())
+        assertEquals(35, navState.speedKmh)
+
+        val mapPacket = OledPacketEncoder.encodeMiniMapPacket(navState)
+        assertNotNull(mapPacket)
+        assertTrue(mapPacket!!.startsWith("MAP|"))
+        assertTrue(mapPacket.contains("-")) // side road segment x0,y0-x1,y1
+        assertTrue(mapPacket.endsWith("\n"))
+
+        assertEquals("ROT|0\n", OledPacketEncoder.encodeOrientationPacket(NavigationSourceMode.OSM_MINIMAP))
+        assertEquals("ROT|1\n", OledPacketEncoder.encodeOrientationPacket(NavigationSourceMode.GOOGLE_MAPS))
+    }
+
+    @Test
+    fun firmwareSketch_supportsBothPortraitOsmMiniMapAndLandscapeGoogleMaps() {
         val pipeSettings = HudSettings(packetFormat = PacketFormat.PIPE)
         val nimbleSketch = Esp32FirmwareGenerator.generateSketch(
             pipeSettings,
             FirmwareTemplateMode.ST7735_NIMBLE
         )
         assertTrue(nimbleSketch.contains("Adafruit_ST7735.h"))
-        assertTrue(nimbleSketch.contains("tft.setRotation(1)"))
+        assertTrue(nimbleSketch.contains("tft.setRotation(0)"))
+        assertTrue(nimbleSketch.contains("ROT|"))
+        assertTrue(nimbleSketch.contains("MAP|"))
+        assertTrue(nimbleSketch.contains("drawClippedLine"))
+        assertTrue(nimbleSketch.contains("drawPortraitStreetMarquee"))
+        assertTrue(nimbleSketch.contains("COL_SIDEROAD"))
+        assertTrue(nimbleSketch.contains("renderTftPortrait()"))
+        assertTrue(nimbleSketch.contains("renderTftLandscape()"))
         assertTrue(nimbleSketch.contains("NimBLEDevice::init(\"NDH_NAVI_C3\")"))
         assertTrue(nimbleSketch.contains(HudSettings.DEFAULT_SERVICE_UUID))
-        assertTrue(nimbleSketch.contains("renderTftLandscape()"))
 
         val jsonSettings = HudSettings(packetFormat = PacketFormat.JSON)
         val bleDeviceSketch = Esp32FirmwareGenerator.generateSketch(
@@ -111,10 +171,12 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun defaultSettings_areLightModeAndVietnamese() {
+    fun defaultSettings_areLightModeVietnameseAndOsmMiniMap() {
         val defaults = HudSettings()
         assertFalse(defaults.darkTheme)
         assertEquals(AppLanguage.VIETNAMESE, defaults.language)
+        assertEquals(NavigationSourceMode.OSM_MINIMAP, defaults.navigationSourceMode)
+        assertTrue(defaults.isOsmMiniMapDefault)
         assertEquals("Turn right", ManeuverType.TURN_RIGHT.label(AppLanguage.ENGLISH))
         assertEquals("Rẽ phải", ManeuverType.TURN_RIGHT.label(AppLanguage.VIETNAMESE))
     }

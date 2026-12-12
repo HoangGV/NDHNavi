@@ -22,7 +22,7 @@ object GoogleMapsNotificationParser {
     )
 
     private val timeTokenRegex = Regex(
-        """(\d+\s*(?:giờ|tiếng|hr|hrs|h)\s*\d*\s*(?:phút|ph|min|mins|m)?|\d+\s*(?:phút|ph|min|mins|m))""",
+        """\b(\d+\s*(?:giờ|tiếng|hrs?|h)\s*(?:\d+\s*(?:phút|ph|mins?|m))?|\d+\s*(?:phút|ph|mins?)|\d+m)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -47,6 +47,7 @@ object GoogleMapsNotificationParser {
         text: String,
         subText: String,
         bigText: String = "",
+        extraLines: List<String> = emptyList(),
         largeIcon: Bitmap? = null,
         previousState: NavigationState? = null,
         gpsTraveledMeters: Int? = null,
@@ -55,37 +56,47 @@ object GoogleMapsNotificationParser {
     ): NavigationState? {
         if (packageName != GOOGLE_MAPS_PACKAGE) return null
 
-        val combinedTitle = title.trim()
-        val combinedText = bigText.ifBlank { text }.trim()
-        val combinedSub = subText.trim()
+        val cleanedExtras = extraLines.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val combinedTitle = title.trim().ifBlank { cleanedExtras.firstOrNull().orEmpty() }
+        val combinedText = bigText.ifBlank { text }.trim().ifBlank {
+            cleanedExtras.firstOrNull { it != combinedTitle }.orEmpty()
+        }
+        val combinedSub = subText.trim().ifBlank {
+            cleanedExtras.lastOrNull { it != combinedTitle && it != combinedText }.orEmpty()
+        }
 
-        if (combinedTitle.isBlank() && combinedText.isBlank() && combinedSub.isBlank()) {
+        val allLines = buildList {
+            if (combinedTitle.isNotBlank()) add(combinedTitle)
+            if (combinedText.isNotBlank()) add(combinedText)
+            if (combinedSub.isNotBlank()) add(combinedSub)
+            addAll(cleanedExtras)
+        }.distinct()
+
+        if (allLines.isEmpty()) return null
+
+        val allJoined = allLines.joinToString(" | ")
+        if (!looksLikeTurnByTurnNavigation(allLines)) {
             return null
         }
 
-        // Ignore non-navigation Maps notifications (e.g. "Share your review", "Traffic nearby")
-        val allJoined = listOf(combinedTitle, combinedText, combinedSub)
-            .filter { it.isNotBlank() }
-            .joinToString(" | ")
-        if (!looksLikeTurnByTurnNavigation(combinedTitle, combinedText, combinedSub)) {
-            return null
-        }
+        // 1. Identify trip summary line (time + remaining distance + optional ETA)
+        val tripInfoSource = findTripSummaryLine(allLines, combinedSub)
+        val parsedTrip = parseTripSummary(tripInfoSource)
 
-        // 1. Extract next turn distance (usually in title, e.g. "250 m" or "250 m · Rẽ phải...")
-        val titleDistanceMatch = distanceTokenRegex.find(combinedTitle)
-        val nextTurnDistance = titleDistanceMatch?.let {
+        // 2. Extract next turn distance (from title first, then any non-summary line)
+        val turnDistanceLine = allLines.firstOrNull { line ->
+            line != tripInfoSource && distanceTokenRegex.containsMatchIn(line)
+        } ?: combinedTitle
+        val turnDistanceMatch = distanceTokenRegex.find(turnDistanceLine)
+        val nextTurnDistance = turnDistanceMatch?.let {
             formatCleanDistance(it.groupValues[1], it.groupValues[2])
-        } ?: extractTurnDistanceFallback(combinedText) ?: "--"
-        val nextTurnMeters = titleDistanceMatch?.let {
+        } ?: "--"
+        val nextTurnMeters = turnDistanceMatch?.let {
             parseDistanceToMeters(it.groupValues[1], it.groupValues[2])
         }
 
-        // 2. Extract remaining time, remaining distance, ETA (usually in subText or text)
-        val tripInfoSource = findTripSummaryLine(combinedSub, combinedText, combinedTitle)
-        val parsedTrip = parseTripSummary(tripInfoSource)
-
         // 3. Extract instruction & street name
-        val rawInstruction = extractInstruction(combinedTitle, combinedText, tripInfoSource)
+        val rawInstruction = extractInstruction(combinedTitle, combinedText, allLines, tripInfoSource)
         val streetName = extractStreetName(rawInstruction)
 
         // 4. Detect maneuver type from text first, then bitmap fallback
@@ -101,11 +112,12 @@ object GoogleMapsNotificationParser {
 
         // 5. Calculate distance traveled & progress
         val remMeters = parsedTrip.remainingDistanceMeters
-        val prevInitial = previousState?.takeIf { it.isNavigating && !it.isSimulation }?.initialTotalDistanceMeters
+        val prevInitial = previousState
+            ?.takeIf { it.isNavigating && !it.isSimulation && !it.isOsmMode }
+            ?.initialTotalDistanceMeters
         val initialTotal = when {
             remMeters == null -> prevInitial
             prevInitial == null -> remMeters
-            // If new route started (remaining distance jumped up > 500m and > 20%), reset baseline
             remMeters > prevInitial + 500 && remMeters > (prevInitial * 1.2f).roundToInt() -> remMeters
             else -> maxOf(prevInitial, remMeters)
         }
@@ -132,6 +144,7 @@ object GoogleMapsNotificationParser {
 
         return NavigationState(
             isNavigating = true,
+            isOsmMode = false,
             maneuver = maneuver,
             roundaboutExit = exitNumber,
             nextTurnDistance = nextTurnDistance,
@@ -156,27 +169,29 @@ object GoogleMapsNotificationParser {
         )
     }
 
-    private fun looksLikeTurnByTurnNavigation(title: String, text: String, subText: String): Boolean {
-        val combined = "$title $text $subText".lowercase(Locale.ROOT)
-        val hasDistance = distanceTokenRegex.containsMatchIn(title) ||
-            subInfoParenRegex.containsMatchIn(text) ||
-            subInfoParenRegex.containsMatchIn(subText)
+    private fun looksLikeTurnByTurnNavigation(lines: List<String>): Boolean {
+        val combined = lines.joinToString(" ").lowercase(Locale.ROOT)
+        val hasDistance = lines.any { distanceTokenRegex.containsMatchIn(it) }
+        val hasTimeAndEta = lines.any { timeTokenRegex.containsMatchIn(it) || etaClockRegex.containsMatchIn(it) }
         val hasNavKeywords = listOf(
             "rẽ", "ngoặt", "chếch", "quẹo", "vòng xuyến", "vòng xoay", "quay đầu",
             "đi thẳng", "tiếp tục", "nhập làn", "làn trái", "làn phải", "đến lúc",
-            "phút", "turn", "head", "continue", "keep", "merge", "roundabout",
-            "exit", "arrive", "destination", "eta", "min"
+            "về hướng", "đi theo", "phút", "đang dẫn đường",
+            "turn", "head", "continue", "keep", "merge", "roundabout",
+            "exit", "arrive", "destination", "eta", "min", "toward"
         ).any { combined.contains(it) }
-        return hasDistance || hasNavKeywords
+        return hasDistance || (hasTimeAndEta && hasNavKeywords) || hasNavKeywords
     }
 
-    private fun findTripSummaryLine(subText: String, text: String, title: String): String {
-        val candidates = listOf(subText, text, title)
-        return candidates.firstOrNull { line ->
-            subInfoParenRegex.containsMatchIn(line) ||
-                (timeTokenRegex.containsMatchIn(line) && distanceTokenRegex.containsMatchIn(line)) ||
-                etaClockRegex.containsMatchIn(line)
-        } ?: subText
+    private fun findTripSummaryLine(lines: List<String>, fallback: String): String {
+        return lines.firstOrNull { line ->
+            !isPureDistance(line) && (
+                subInfoParenRegex.containsMatchIn(line) ||
+                    (timeTokenRegex.containsMatchIn(line) && distanceTokenRegex.containsMatchIn(line)) ||
+                    (timeTokenRegex.containsMatchIn(line) && etaClockRegex.containsMatchIn(line)) ||
+                    etaClockRegex.containsMatchIn(line)
+                )
+        } ?: fallback
     }
 
     data class ParsedTripSummary(
@@ -221,31 +236,37 @@ object GoogleMapsNotificationParser {
     private fun shortenTimeLabel(raw: String): String {
         return raw
             .replace(Regex("""\s*(?:giờ|tiếng|hrs?)""", RegexOption.IGNORE_CASE), "h ")
-            .replace(Regex("""\s*(?:phút|mins?)""", RegexOption.IGNORE_CASE), "m")
+            .replace(Regex("""\s*(?:phút|ph|mins?)""", RegexOption.IGNORE_CASE), "m")
             .replace(Regex("""\s+"""), " ")
             .trim()
     }
 
-    private fun extractTurnDistanceFallback(text: String): String? {
-        if (subInfoParenRegex.containsMatchIn(text)) return null
-        return distanceTokenRegex.find(text)?.let {
-            formatCleanDistance(it.groupValues[1], it.groupValues[2])
-        }
-    }
-
-    private fun extractInstruction(title: String, text: String, tripLine: String): String {
-        // Title might be "250 m · Rẽ phải vào Nguyễn Huệ" or just "250 m"
+    private fun extractInstruction(
+        title: String,
+        text: String,
+        allLines: List<String>,
+        tripLine: String
+    ): String {
+        val textCandidate = if (text == tripLine) "" else text
         val titleStripped = title
             .replace(distanceTokenRegex, "")
             .replace(Regex("""^[·•\-|:\s]+"""), "")
             .trim()
 
-        val textCandidate = if (text == tripLine) "" else text
-        return when {
-            textCandidate.isNotBlank() -> textCandidate
-            titleStripped.isNotBlank() -> titleStripped
-            else -> ""
+        if (textCandidate.isNotBlank() && !isPureDistance(textCandidate)) {
+            return textCandidate
         }
+        if (titleStripped.isNotBlank()) {
+            return titleStripped
+        }
+        val otherLine = allLines.firstOrNull { line ->
+            line != tripLine && !isPureDistance(line) && !timeTokenRegex.matches(line)
+        }
+        return otherLine ?: ""
+    }
+
+    private fun isPureDistance(text: String): Boolean {
+        return distanceTokenRegex.matches(text.trim())
     }
 
     fun extractStreetName(instruction: String): String {
@@ -300,16 +321,12 @@ object GoogleMapsNotificationParser {
                 ManeuverType.MERGE
             s.contains("phà") || s.contains("ferry") ->
                 ManeuverType.FERRY
-            s.contains("đi thẳng") || s.contains("tiếp tục") || s.contains("go straight") || s.contains("head ") || s.contains("continue") ->
+            s.contains("đi thẳng") || s.contains("tiếp tục") || s.contains("về hướng") || s.contains("go straight") || s.contains("head ") || s.contains("continue") ->
                 ManeuverType.STRAIGHT
             else -> ManeuverType.UNKNOWN
         }
     }
 
-    /**
-     * Fallback: Analyze Google Maps notification largeIcon bitmap pixel balance when
-     * the maneuver direction isn't stated in text.
-     */
     fun detectManeuverFromBitmap(bitmap: Bitmap): ManeuverType {
         val w = bitmap.width
         val h = bitmap.height
@@ -332,7 +349,6 @@ object GoogleMapsNotificationParser {
                 val g = (c ushr 8) and 0xFF
                 val b = c and 0xFF
                 val luma = (r * 299 + g * 587 + b * 114) / 1000
-                // White or bright foreground arrow pixel
                 if (alpha > 128 && luma > 180) {
                     totalForeground++
                     if (x < w * 0.42f) leftWeight++
@@ -382,6 +398,14 @@ object GoogleMapsNotificationParser {
         } else {
             "$meters m"
         }
+    }
+
+    fun formatDurationSeconds(seconds: Int): String {
+        val clamped = seconds.coerceAtLeast(0)
+        val totalMin = (clamped / 60).coerceAtLeast(if (clamped > 0) 1 else 0)
+        val hours = totalMin / 60
+        val mins = totalMin % 60
+        return if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
     }
 
     fun stripVietnameseDiacritics(input: String): String {

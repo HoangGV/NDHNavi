@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.HudSettings
+import com.example.model.NavigationSourceMode
 import com.example.model.PacketFormat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -20,6 +21,7 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val NAV_SOURCE_MODE = stringPreferencesKey("nav_source_mode")
         val PACKET_FORMAT = stringPreferencesKey("packet_format")
         val STRIP_DIACRITICS = booleanPreferencesKey("strip_diacritics")
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
@@ -38,6 +40,9 @@ class SettingsRepository(private val context: Context) {
             language = prefs[Keys.APP_LANGUAGE]
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                 ?: AppLanguage.VIETNAMESE,
+            navigationSourceMode = prefs[Keys.NAV_SOURCE_MODE]
+                ?.let { runCatching { NavigationSourceMode.valueOf(it) }.getOrNull() }
+                ?: NavigationSourceMode.OSM_MINIMAP,
             packetFormat = prefs[Keys.PACKET_FORMAT]
                 ?.let { runCatching { PacketFormat.valueOf(it) }.getOrNull() }
                 ?: PacketFormat.PIPE,
@@ -56,6 +61,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateLanguage(language: AppLanguage) {
         context.settingsDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun updateNavigationSourceMode(mode: NavigationSourceMode) {
+        context.settingsDataStore.edit { it[Keys.NAV_SOURCE_MODE] = mode.name }
     }
 
     suspend fun updatePacketFormat(format: PacketFormat) {

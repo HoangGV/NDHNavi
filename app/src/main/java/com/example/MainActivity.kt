@@ -112,6 +112,16 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
     val hasLocationPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsStateWithLifecycle()
 
+    // OSM states
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
+    val selectedDestination by viewModel.selectedDestination.collectAsStateWithLifecycle()
+    val previewRoute by viewModel.previewRoute.collectAsStateWithLifecycle()
+    val isCalculatingRoute by viewModel.isCalculatingRoute.collectAsStateWithLifecycle()
+    val osmErrorMessage by viewModel.osmErrorMessage.collectAsStateWithLifecycle()
+    val activeOsmRoute by viewModel.activeOsmRoute.collectAsStateWithLifecycle()
+    val currentLocation by viewModel.currentLocation.collectAsStateWithLifecycle()
+
     val strings = remember(settings.language) { stringsFor(settings.language) }
 
     DisposableEffect(lifecycleOwner) {
@@ -156,6 +166,7 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.setGpsTelemetryEnabled(granted)
+        viewModel.refreshPermissionsState()
         if (!granted) {
             scope.launch {
                 snackbarHostState.showSnackbar(strings.snackNeedLocationPermission)
@@ -317,9 +328,31 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                 composable(ROUTE_HOME) {
                                     HudDashboardScreen(
                                         navigationState = navigationState,
-                                        bleState = bleState,
                                         settings = settings,
-                                        currentClock = currentClock
+                                        currentClock = currentClock,
+                                        isSimulating = isSimulating,
+                                        hasNotificationAccess = hasNotificationAccess,
+                                        searchResults = searchResults,
+                                        isSearchingPlaces = isSearchingPlaces,
+                                        selectedDestination = selectedDestination,
+                                        previewRoute = previewRoute,
+                                        isCalculatingRoute = isCalculatingRoute,
+                                        osmErrorMessage = osmErrorMessage,
+                                        activeOsmRoute = activeOsmRoute,
+                                        currentLocation = currentLocation,
+                                        onSearchPlaces = { viewModel.searchOsmPlaces(it) },
+                                        onSelectDestination = { viewModel.selectOsmDestination(it) },
+                                        onMapTap = { viewModel.selectDestinationByMapTap(it) },
+                                        onStartOsmNavigation = {
+                                            if (!hasLocationPermission) {
+                                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                            }
+                                            viewModel.startOsmNavigation()
+                                        },
+                                        onStopOsmNavigation = { viewModel.stopOsmNavigation() },
+                                        onClearDestination = { viewModel.clearSelectedDestination() },
+                                        onToggleSimulation = { viewModel.toggleSimulation() },
+                                        onRefreshGoogleMaps = { viewModel.pullActiveGoogleMapsNotification() }
                                     )
                                 }
 
@@ -334,6 +367,7 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                         hasBlePermissions = hasBlePermissions,
                                         isBluetoothEnabled = isBluetoothEnabled,
                                         hasLocationPermission = hasLocationPermission,
+                                        onNavigationSourceModeChange = { viewModel.setNavigationSourceMode(it) },
                                         onLanguageChange = { viewModel.setLanguage(it) },
                                         onDarkThemeChange = { viewModel.setDarkTheme(it) },
                                         onOpenNotificationSettings = openNotificationListenerSettings,

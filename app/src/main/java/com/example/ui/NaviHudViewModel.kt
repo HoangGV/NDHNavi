@@ -10,9 +10,13 @@ import com.example.firmware.FirmwareTemplateMode
 import com.example.model.AppLanguage
 import com.example.model.BleConnectionState
 import com.example.model.BleDeviceItem
+import com.example.model.GeoPoint
 import com.example.model.HudSettings
+import com.example.model.NavigationSourceMode
 import com.example.model.NavigationState
+import com.example.model.OsmRoute
 import com.example.model.PacketFormat
+import com.example.model.PlaceSearchResult
 import com.example.model.TransmissionLogEntry
 import com.example.service.MapsNavigationListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +43,16 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
     val isSimulating: StateFlow<Boolean> = repo.isSimulating
     val currentClock: StateFlow<String> = repo.currentClock
     val logs: StateFlow<List<TransmissionLogEntry>> = repo.logs
+
+    // Built-in free OSM routing states
+    val searchResults: StateFlow<List<PlaceSearchResult>> = repo.searchResults
+    val isSearchingPlaces: StateFlow<Boolean> = repo.isSearchingPlaces
+    val selectedDestination: StateFlow<PlaceSearchResult?> = repo.selectedDestination
+    val previewRoute: StateFlow<OsmRoute?> = repo.previewRoute
+    val isCalculatingRoute: StateFlow<Boolean> = repo.isCalculatingRoute
+    val osmErrorMessage: StateFlow<String?> = repo.osmErrorMessage
+    val activeOsmRoute: StateFlow<OsmRoute?> = repo.activeOsmRoute
+    val currentLocation: StateFlow<GeoPoint?> = repo.gpsTracker.currentLocation
 
     private val _hasNotificationAccess = MutableStateFlow(false)
     val hasNotificationAccess: StateFlow<Boolean> = _hasNotificationAccess.asStateFlow()
@@ -75,8 +89,16 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
         val notifGranted = MapsNavigationListenerService.isPermissionGranted(ctx)
         _hasNotificationAccess.value = notifGranted
         _hasBlePermissions.value = bleManager.hasScanPermission() && bleManager.hasConnectPermission()
-        _hasLocationPermission.value = repo.gpsTracker.hasLocationPermission()
+        val locGranted = repo.gpsTracker.hasLocationPermission()
+        _hasLocationPermission.value = locGranted
         _isBluetoothEnabled.value = bleManager.isBluetoothEnabled()
+
+        if (locGranted && (settings.value.gpsTelemetryEnabled || settings.value.isOsmMiniMapDefault)) {
+            repo.gpsTracker.start()
+        }
+        if (notifGranted) {
+            repo.pullActiveGoogleMapsNotification()
+        }
     }
 
     fun requiredBlePermissions(): Array<String> = bleManager.requiredBlePermissions()
@@ -104,6 +126,46 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
     fun disconnectBle() {
         bleManager.disconnect()
     }
+
+    // --- OSM Navigation Actions ---
+
+    fun setNavigationSourceMode(mode: NavigationSourceMode) {
+        viewModelScope.launch { settingsRepo.updateNavigationSourceMode(mode) }
+    }
+
+    fun searchOsmPlaces(query: String) {
+        repo.searchOsmPlaces(query)
+    }
+
+    fun clearOsmSearchResults() {
+        repo.clearOsmSearchResults()
+    }
+
+    fun selectOsmDestination(place: PlaceSearchResult) {
+        repo.selectOsmDestination(place)
+    }
+
+    fun selectDestinationByMapTap(point: GeoPoint) {
+        repo.selectDestinationByMapTap(point)
+    }
+
+    fun startOsmNavigation() {
+        repo.startOsmNavigation()
+    }
+
+    fun stopOsmNavigation() {
+        repo.stopOsmNavigation()
+    }
+
+    fun clearSelectedDestination() {
+        repo.clearSelectedDestination()
+    }
+
+    fun pullActiveGoogleMapsNotification() {
+        repo.pullActiveGoogleMapsNotification()
+    }
+
+    // --- Demo & Telemetry Actions ---
 
     fun setSimulationEnabled(enabled: Boolean) {
         if (enabled) repo.startSimulation() else repo.stopSimulation()

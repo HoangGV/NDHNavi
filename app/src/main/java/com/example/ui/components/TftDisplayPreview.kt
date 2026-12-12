@@ -1,7 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,17 +17,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -41,16 +41,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppLanguage
-import com.example.model.BleConnectionState
 import com.example.model.ManeuverType
+import com.example.model.MiniMapPoint
+import com.example.model.MiniMapSegment
 import com.example.model.NavigationState
 import com.example.parser.GoogleMapsNotificationParser
-import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.SystemMonoFont
 import com.example.ui.theme.SystemUiFont
 import com.example.ui.theme.TftAmberAccent
 import com.example.ui.theme.TftBezelBorder
-import com.example.ui.theme.TftBezelFrame
 import com.example.ui.theme.TftBgObsidian
 import com.example.ui.theme.TftCyanAccent
 import com.example.ui.theme.TftDividerSlate
@@ -60,466 +59,672 @@ import com.example.ui.theme.TftMutedLabel
 import com.example.ui.theme.TftPanelNavy
 import com.example.ui.theme.TftWhite
 
+private val TftSideRoadStroke = Color(0xFF64748B)
+private val TftSideRoadCasing = Color(0xFF1E293B)
+
 /**
- * High-fidelity landscape (160x128, 5:4) simulator for the 1.8" SPI ST7735S
- * 16-bit RGB 65K color TFT display mounted horizontally on ESP32-C3 SuperMini.
+ * Pure TFT 1.8" ST7735S display simulator — displays ONLY the screen content itself
+ * with zero extraneous branding, headers, or hardware spec labels around it.
+ *
+ * - Portrait 128x160 (aspectRatio 0.8f) when OSM Mini-Map mode is active (default)
+ * - Landscape 160x128 (aspectRatio 1.25f) when Google Maps Notification mode is active
  */
 @Composable
 fun TftDisplayPreviewCard(
     navigationState: NavigationState,
-    bleState: BleConnectionState,
     currentClock: String,
     language: AppLanguage,
     stripDiacritics: Boolean,
+    isPortraitOsmMode: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val strings = LocalAppStrings.current
-    val isBleConnected = bleState is BleConnectionState.Connected
-
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("tft_display_preview_card")
+            .testTag("tft_display_preview_card"),
+        contentAlignment = Alignment.Center
     ) {
-        // Editorial metadata strip above the physical TFT frame
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = strings.tftSpecLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            val badgeText = when {
-                navigationState.isSimulation -> strings.tftBadgeDemo
-                navigationState.isNavigating -> strings.tftBadgeLive
-                else -> strings.tftBadgeStandby
-            }
-            val badgeBg = when {
-                navigationState.isSimulation -> MaterialTheme.colorScheme.primaryContainer
-                navigationState.isNavigating -> MaterialTheme.colorScheme.secondaryContainer
-                else -> MaterialTheme.colorScheme.surfaceVariant
-            }
-            val badgeFg = when {
-                navigationState.isSimulation -> MaterialTheme.colorScheme.onPrimaryContainer
-                navigationState.isNavigating -> MaterialTheme.colorScheme.onSecondaryContainer
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = badgeBg
+        if (isPortraitOsmMode) {
+            // Vertical 128x160 ST7735S Portrait (Default OSM Mini-Map Mode)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .widthIn(max = 260.dp)
+                    .fillMaxWidth(0.76f)
+                    .aspectRatio(128f / 160f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TftBgObsidian)
+                    .border(2.dp, TftBezelBorder, RoundedCornerShape(10.dp))
+                    .testTag("tft_screen_portrait")
             ) {
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = badgeFg,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                PortraitOsmMiniMapTftContent(
+                    navigationState = navigationState,
+                    currentClock = currentClock,
+                    language = language,
+                    stripDiacritics = stripDiacritics,
+                    unitH = maxHeight.value / 160f
                 )
             }
-        }
-
-        // Precision matte hardware bezel framing the 160x128 (5:4) landscape ST7735S glass
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = TftBezelFrame,
-            tonalElevation = 0.dp
-        ) {
-            Box(
+        } else {
+            // Horizontal 160x128 ST7735S Landscape (Google Maps Notification Mode)
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, TftBezelBorder, RoundedCornerShape(18.dp))
-                    .padding(12.dp)
+                    .aspectRatio(160f / 128f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(TftBgObsidian)
+                    .border(2.dp, TftBezelBorder, RoundedCornerShape(10.dp))
+                    .testTag("tft_screen_landscape")
             ) {
-                // True 160x128 landscape aspect ratio (5:4 = 1.25f)
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(160f / 128f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(TftBgObsidian)
-                        .border(1.dp, TftDividerSlate, RoundedCornerShape(8.dp))
-                ) {
-                    val unitH = maxHeight / 128f
-                    val microSp = (unitH.value * 5.2f).coerceIn(8.5f, 12f).sp
-                    val smallSp = (unitH.value * 6.5f).coerceIn(10f, 15f).sp
-                    val medSp = (unitH.value * 8.2f).coerceIn(12f, 18f).sp
-                    val heroSp = (unitH.value * 14.2f).coerceIn(20f, 34f).sp
-                    val standbyClockSp = (unitH.value * 16.5f).coerceIn(22f, 38f).sp
-
-                    val statusBarHeight = maxHeight * (18f / 128f)
-                    val bottomBarHeight = maxHeight * (34f / 128f)
-
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // 1. Top Cobalt Status Bar (160x18)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(statusBarHeight)
-                                .background(TftHeaderCobalt)
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isBleConnected -> TftEmeraldAccent
-                                                navigationState.isSimulation -> TftAmberAccent
-                                                else -> TftWhite.copy(alpha = 0.55f)
-                                            }
-                                        )
-                                )
-                                Text(
-                                    text = when {
-                                        isBleConnected -> "BLE"
-                                        navigationState.isSimulation -> "DEMO"
-                                        else -> "NDH"
-                                    },
-                                    fontFamily = SystemMonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = microSp,
-                                    color = TftWhite,
-                                    maxLines = 1
-                                )
-                            }
-
-                            Text(
-                                text = currentClock,
-                                fontFamily = SystemMonoFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = microSp,
-                                color = TftWhite,
-                                maxLines = 1
-                            )
-
-                            Text(
-                                text = if (navigationState.isNavigating) {
-                                    "ETA ${navigationState.eta}"
-                                } else {
-                                    "160×128"
-                                },
-                                fontFamily = SystemMonoFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = microSp,
-                                color = TftWhite.copy(alpha = 0.92f),
-                                maxLines = 1
-                            )
-                        }
-
-                        if (!navigationState.isNavigating) {
-                            // Standby Screen on ST7735S Landscape
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = currentClock,
-                                    style = TextStyle(
-                                        fontFamily = SystemMonoFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = standbyClockSp,
-                                        color = TftWhite,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    maxLines = 1
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = if (isBleConnected) strings.tftWaitingMaps else strings.tftWaitingBle,
-                                    fontFamily = SystemUiFont,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = smallSp,
-                                    color = TftCyanAccent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (navigationState.speedKmh != null) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Surface(
-                                        color = TftPanelNavy,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${navigationState.speedKmh} ${strings.tftSpeedUnit}",
-                                            fontFamily = SystemMonoFont,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = medSp,
-                                            color = TftAmberAccent,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Bottom hardware footer strip inside standby TFT
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(bottomBarHeight * 0.72f)
-                                    .background(TftPanelNavy)
-                                    .border(0.5.dp, TftDividerSlate)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "NDH NAVI",
-                                    fontFamily = SystemMonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = microSp,
-                                    color = TftMutedLabel
-                                )
-                                Text(
-                                    text = "ESP32-C3 · ST7735S RGB",
-                                    fontFamily = SystemMonoFont,
-                                    fontSize = microSp,
-                                    color = TftMutedLabel
-                                )
-                            }
-                        } else {
-                            // Active Navigation Layout on 160x128 ST7735S Landscape
-                            val rawStreet = navigationState.streetName
-                                .ifBlank { navigationState.instruction }
-                                .ifBlank { navigationState.maneuver.label(language) }
-                            val displayStreet = if (stripDiacritics) {
-                                GoogleMapsNotificationParser.stripVietnameseDiacritics(rawStreet)
-                            } else {
-                                rawStreet
-                            }
-                            val displayManeuverLabel = navigationState.maneuver.label(language).let {
-                                if (stripDiacritics) GoogleMapsNotificationParser.stripVietnameseDiacritics(it)
-                                else it
-                            }
-                            val arrowColor = when (navigationState.maneuver) {
-                                ManeuverType.ARRIVE -> TftEmeraldAccent
-                                ManeuverType.SHARP_LEFT,
-                                ManeuverType.SHARP_RIGHT,
-                                ManeuverType.UTURN_LEFT,
-                                ManeuverType.UTURN_RIGHT -> TftAmberAccent
-                                else -> TftCyanAccent
-                            }
-
-                            // 2. Main Navigation Area (Left Arrow Tile + Right Distance/Street/Progress)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Left Maneuver Pane
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .aspectRatio(0.86f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(TftPanelNavy)
-                                        .border(1.dp, TftDividerSlate, RoundedCornerShape(8.dp))
-                                        .padding(10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ManeuverCanvasIcon(
-                                        maneuver = navigationState.maneuver,
-                                        roundaboutExit = navigationState.roundaboutExit,
-                                        tint = arrowColor,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1f)
-                                    )
-                                }
-
-                                // Right Turn Distance + Direction + Street + Progress Bar
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                    verticalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = navigationState.nextTurnDistance,
-                                            style = TextStyle(
-                                                fontFamily = SystemUiFont,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = heroSp,
-                                                lineHeight = heroSp * 1.05f,
-                                                color = TftWhite,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = displayManeuverLabel,
-                                            fontFamily = SystemUiFont,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = microSp,
-                                            color = arrowColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = displayStreet,
-                                            fontFamily = SystemUiFont,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = smallSp,
-                                            lineHeight = smallSp * 1.18f,
-                                            color = TftWhite.copy(alpha = 0.92f),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    // Compact Route Progress Strip
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(6.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .background(TftPanelNavy)
-                                                .border(0.5.dp, TftDividerSlate, RoundedCornerShape(3.dp))
-                                        ) {
-                                            val fraction = (navigationState.progressPercent.coerceIn(0, 100)) / 100f
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(fraction)
-                                                    .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(3.dp))
-                                                    .background(TftHeaderCobalt)
-                                            )
-                                        }
-                                        Text(
-                                            text = "${navigationState.progressPercent}%",
-                                            fontFamily = SystemMonoFont,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = microSp,
-                                            color = TftMutedLabel,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 3. Bottom Telemetry Bar: SPEED | REMAINING | TRAVEL TIME
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(bottomBarHeight)
-                                    .background(TftPanelNavy)
-                                    .border(0.5.dp, TftDividerSlate)
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TftTelemetryCell(
-                                    value = navigationState.speedKmh?.let { "$it ${strings.tftSpeedUnit}" } ?: "--",
-                                    label = strings.tftColSpeed,
-                                    valueColor = TftAmberAccent,
-                                    valueSize = medSp,
-                                    labelSize = microSp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight(0.7f)
-                                        .background(TftDividerSlate)
-                                )
-                                TftTelemetryCell(
-                                    value = navigationState.remainingDistance,
-                                    label = strings.tftColRemaining,
-                                    valueColor = TftWhite,
-                                    valueSize = medSp,
-                                    labelSize = microSp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight(0.7f)
-                                        .background(TftDividerSlate)
-                                )
-                                TftTelemetryCell(
-                                    value = navigationState.remainingTime,
-                                    label = strings.tftColTime,
-                                    valueColor = TftCyanAccent,
-                                    valueSize = medSp,
-                                    labelSize = microSp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
+                LandscapeGoogleMapsTftContent(
+                    navigationState = navigationState,
+                    currentClock = currentClock,
+                    language = language,
+                    stripDiacritics = stripDiacritics,
+                    unitH = maxHeight.value / 128f
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TftTelemetryCell(
-    value: String,
-    label: String,
-    valueColor: Color,
-    valueSize: androidx.compose.ui.unit.TextUnit,
-    labelSize: androidx.compose.ui.unit.TextUnit,
+private fun PortraitOsmMiniMapTftContent(
+    navigationState: NavigationState,
+    currentClock: String,
+    language: AppLanguage,
+    stripDiacritics: Boolean,
+    unitH: Float
+) {
+    val microSp = (unitH * 5.2f).coerceIn(8.5f, 12f).sp
+    val smallSp = (unitH * 6.5f).coerceIn(10f, 14f).sp
+    val medSp = (unitH * 7.8f).coerceIn(11.5f, 16f).sp
+    val streetSp = (unitH * 9.8f).coerceIn(14.5f, 20f).sp
+    val heroSp = (unitH * 11.2f).coerceIn(16f, 23f).sp
+    val clockSp = (unitH * 15f).coerceIn(20f, 32f).sp
+
+    if (!navigationState.isNavigating) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TftBgObsidian),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = currentClock,
+                    style = TextStyle(
+                        fontFamily = SystemMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = clockSp,
+                        color = TftWhite,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1
+                )
+                navigationState.speedKmh?.let { spd ->
+                    Text(
+                        text = "$spd km/h",
+                        fontFamily = SystemMonoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = medSp,
+                        color = TftAmberAccent,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val rawStreet = navigationState.streetName
+        .ifBlank { navigationState.instruction }
+        .ifBlank { navigationState.maneuver.label(language) }
+    val displayStreet = if (stripDiacritics) {
+        GoogleMapsNotificationParser.stripVietnameseDiacritics(rawStreet)
+    } else {
+        rawStreet
+    }
+
+    val arrowColor = when (navigationState.maneuver) {
+        ManeuverType.ARRIVE -> TftEmeraldAccent
+        ManeuverType.SHARP_LEFT,
+        ManeuverType.SHARP_RIGHT,
+        ManeuverType.UTURN_LEFT,
+        ManeuverType.UTURN_RIGHT -> TftAmberAccent
+        else -> TftWhite
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // 1. Top Turn Banner (46 / 160 px): Turn Icon + Distance on Row 1; Full-width Large Marquee Street Name on Row 2
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(46f)
+                .background(TftHeaderCobalt)
+                .clipToBounds()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ManeuverCanvasIcon(
+                    maneuver = navigationState.maneuver,
+                    roundaboutExit = navigationState.roundaboutExit,
+                    tint = arrowColor,
+                    modifier = Modifier
+                        .fillMaxHeight(0.9f)
+                        .aspectRatio(1f)
+                )
+                Text(
+                    text = navigationState.nextTurnDistance,
+                    style = TextStyle(
+                        fontFamily = SystemUiFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = heroSp,
+                        lineHeight = heroSp * 1.0f,
+                        color = TftWhite,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Full-width, large, bold, continuously scrolling street name for easy reading on 1.8" TFT
+            Text(
+                text = displayStreet,
+                style = TextStyle(
+                    fontFamily = SystemUiFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = streetSp,
+                    lineHeight = streetSp * 1.08f,
+                    color = TftWhite
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 800,
+                        initialDelayMillis = 500,
+                        velocity = 34.dp
+                    )
+                    .testTag("tft_portrait_street_marquee")
+            )
+        }
+
+        // 2. Center Heading-Up Live Mini-Map Viewport (86 / 160 px) — STRICTLY CLIPPED TO BOUNDS
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(86f)
+                .background(TftBgObsidian)
+                .clipToBounds()
+        ) {
+            MiniMapVectorCanvas(
+                polyline = navigationState.miniMapPolyline,
+                sideRoads = navigationState.miniMapSideRoads,
+                turnPoint = navigationState.miniMapTurnPoint,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+            )
+
+            Text(
+                text = "${navigationState.miniMapScaleMeters}m",
+                fontFamily = SystemMonoFont,
+                fontSize = microSp,
+                color = TftMutedLabel.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+
+            Text(
+                text = navigationState.eta,
+                fontFamily = SystemMonoFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = microSp,
+                color = TftWhite.copy(alpha = 0.88f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        // 3. Bottom Compact Telemetry Strip (28 / 160 px): Speed | Remaining | Time
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(28f)
+                .background(TftPanelNavy)
+                .border(0.5.dp, TftDividerSlate)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CompactTftValue(
+                text = navigationState.speedKmh?.let { "${it}km/h" } ?: "--",
+                color = TftAmberAccent,
+                fontSize = smallSp,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight(0.6f)
+                    .background(TftDividerSlate)
+            )
+            CompactTftValue(
+                text = navigationState.remainingDistance,
+                color = TftWhite,
+                fontSize = smallSp,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight(0.6f)
+                    .background(TftDividerSlate)
+            )
+            CompactTftValue(
+                text = navigationState.remainingTime,
+                color = TftCyanAccent,
+                fontSize = smallSp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniMapVectorCanvas(
+    polyline: List<MiniMapPoint>,
+    sideRoads: List<MiniMapSegment>,
+    turnPoint: MiniMapPoint?,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.padding(horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
+    Canvas(modifier = modifier.clipToBounds()) {
+        val w = size.width
+        val h = size.height
+
+        // 1. Subtle tactical map grid lines
+        val gridColor = TftDividerSlate.copy(alpha = 0.42f)
+        for (i in 1..3) {
+            val gx = w * (i / 4f)
+            drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), strokeWidth = 1f)
+        }
+        for (j in 1..3) {
+            val gy = h * (j / 4f)
+            drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+        }
+
+        // 2. Non-route / unchosen intersection side roads (muted slate gray underneath active route)
+        if (sideRoads.isNotEmpty()) {
+            val sideCasingWidth = w * 0.072f
+            val sideCoreWidth = w * 0.044f
+            sideRoads.forEach { seg ->
+                val p0 = Offset(seg.start.x * w, seg.start.y * h)
+                val p1 = Offset(seg.end.x * w, seg.end.y * h)
+                drawLine(
+                    color = TftSideRoadCasing,
+                    start = p0,
+                    end = p1,
+                    strokeWidth = sideCasingWidth,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = TftSideRoadStroke,
+                    start = p0,
+                    end = p1,
+                    strokeWidth = sideCoreWidth,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // 3. Active route polyline ON TOP (cobalt glow casing + bright cyan core)
+        if (polyline.size >= 2) {
+            val path = Path()
+            polyline.forEachIndexed { idx, pt ->
+                val sx = pt.x * w
+                val sy = pt.y * h
+                if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+            }
+            drawPath(
+                path = path,
+                color = TftHeaderCobalt.copy(alpha = 0.55f),
+                style = Stroke(width = w * 0.105f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = path,
+                color = TftCyanAccent,
+                style = Stroke(width = w * 0.056f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        // 4. Upcoming turn junction highlight dot
+        if (turnPoint != null && turnPoint.x in 0.0f..1.0f && turnPoint.y in 0.0f..1.0f) {
+            val tx = turnPoint.x * w
+            val ty = turnPoint.y * h
+            drawCircle(TftAmberAccent.copy(alpha = 0.35f), radius = w * 0.062f, center = Offset(tx, ty))
+            drawCircle(TftAmberAccent, radius = w * 0.030f, center = Offset(tx, ty))
+        }
+
+        // 5. Fixed heading-up vehicle chevron anchored at (0.50, 0.72) pointing UP
+        val vx = w * 0.50f
+        val vy = h * 0.72f
+        val r = w * 0.065f
+        drawCircle(TftHeaderCobalt.copy(alpha = 0.28f), radius = r * 1.9f, center = Offset(vx, vy))
+        val chevron = Path().apply {
+            moveTo(vx, vy - r * 1.25f)
+            lineTo(vx + r * 0.95f, vy + r * 0.95f)
+            lineTo(vx, vy + r * 0.42f)
+            lineTo(vx - r * 0.95f, vy + r * 0.95f)
+            close()
+        }
+        drawPath(chevron, color = TftBgObsidian, style = Stroke(width = 3f, join = StrokeJoin.Round))
+        drawPath(chevron, color = TftWhite)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LandscapeGoogleMapsTftContent(
+    navigationState: NavigationState,
+    currentClock: String,
+    language: AppLanguage,
+    stripDiacritics: Boolean,
+    unitH: Float
+) {
+    val microSp = (unitH * 5.2f).coerceIn(8.5f, 12f).sp
+    val medSp = (unitH * 8.0f).coerceIn(11.5f, 17f).sp
+    val streetSp = (unitH * 10.0f).coerceIn(14.5f, 22f).sp
+    val heroSp = (unitH * 14.0f).coerceIn(19f, 32f).sp
+    val clockSp = (unitH * 17.0f).coerceIn(22f, 38f).sp
+
+    if (!navigationState.isNavigating) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TftBgObsidian),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = currentClock,
+                    style = TextStyle(
+                        fontFamily = SystemMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = clockSp,
+                        color = TftWhite,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1
+                )
+                navigationState.speedKmh?.let { spd ->
+                    Text(
+                        text = "$spd km/h",
+                        fontFamily = SystemMonoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = medSp,
+                        color = TftAmberAccent,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val rawStreet = navigationState.streetName
+        .ifBlank { navigationState.instruction }
+        .ifBlank { navigationState.maneuver.label(language) }
+    val displayStreet = if (stripDiacritics) {
+        GoogleMapsNotificationParser.stripVietnameseDiacritics(rawStreet)
+    } else {
+        rawStreet
+    }
+    val displayManeuverLabel = navigationState.maneuver.label(language).let {
+        if (stripDiacritics) GoogleMapsNotificationParser.stripVietnameseDiacritics(it)
+        else it
+    }
+    val arrowColor = when (navigationState.maneuver) {
+        ManeuverType.ARRIVE -> TftEmeraldAccent
+        ManeuverType.SHARP_LEFT,
+        ManeuverType.SHARP_RIGHT,
+        ManeuverType.UTURN_LEFT,
+        ManeuverType.UTURN_RIGHT -> TftAmberAccent
+        else -> TftCyanAccent
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Top minimal status bar: clock & ETA only
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(18f)
+                .background(TftHeaderCobalt)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = currentClock,
+                fontFamily = SystemMonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = microSp,
+                color = TftWhite,
+                maxLines = 1
+            )
+            Text(
+                text = navigationState.eta,
+                fontFamily = SystemMonoFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = microSp,
+                color = TftWhite.copy(alpha = 0.92f),
+                maxLines = 1
+            )
+        }
+
+        // Main Turn-by-Turn Area
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(76f)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(0.86f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(TftPanelNavy)
+                    .border(1.dp, TftDividerSlate, RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ManeuverCanvasIcon(
+                    maneuver = navigationState.maneuver,
+                    roundaboutExit = navigationState.roundaboutExit,
+                    tint = arrowColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = navigationState.nextTurnDistance,
+                        style = TextStyle(
+                            fontFamily = SystemUiFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = heroSp,
+                            lineHeight = heroSp * 1.02f,
+                            color = TftWhite,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = displayManeuverLabel,
+                        fontFamily = SystemUiFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = microSp,
+                        color = arrowColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    // Large, bold, continuously scrolling street name
+                    Text(
+                        text = displayStreet,
+                        style = TextStyle(
+                            fontFamily = SystemUiFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = streetSp,
+                            lineHeight = streetSp * 1.1f,
+                            color = TftWhite
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 800,
+                                initialDelayMillis = 500,
+                                velocity = 34.dp
+                            )
+                            .testTag("tft_landscape_street_marquee")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(TftPanelNavy)
+                    ) {
+                        val fraction = (navigationState.progressPercent.coerceIn(0, 100)) / 100f
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(fraction)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(TftHeaderCobalt)
+                        )
+                    }
+                    Text(
+                        text = "${navigationState.progressPercent}%",
+                        fontFamily = SystemMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = microSp,
+                        color = TftMutedLabel,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Bottom Telemetry Bar: Speed | Remaining | Time
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(34f)
+                .background(TftPanelNavy)
+                .border(0.5.dp, TftDividerSlate)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CompactTftValue(
+                text = navigationState.speedKmh?.let { "$it km/h" } ?: "--",
+                color = TftAmberAccent,
+                fontSize = medSp,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight(0.65f)
+                    .background(TftDividerSlate)
+            )
+            CompactTftValue(
+                text = navigationState.remainingDistance,
+                color = TftWhite,
+                fontSize = medSp,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight(0.65f)
+                    .background(TftDividerSlate)
+            )
+            CompactTftValue(
+                text = navigationState.remainingTime,
+                color = TftCyanAccent,
+                fontSize = medSp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactTftValue(
+    text: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
-            text = value,
+            text = text,
             style = TextStyle(
                 fontFamily = SystemMonoFont,
                 fontWeight = FontWeight.Bold,
-                fontSize = valueSize,
-                color = valueColor,
+                fontSize = fontSize,
+                color = color,
                 fontFeatureSettings = "tnum"
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = label,
-            fontFamily = SystemUiFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = labelSize,
-            color = TftMutedLabel,
-            maxLines = 1
-        )
     }
 }
 
 /**
- * Crisp geometric navigation arrow matching drawNavArrow48() in the ESP32-C3 ST7735S firmware.
+ * Crisp geometric navigation arrow matching drawNavArrow() in the ESP32-C3 ST7735S firmware.
  */
 @Composable
 fun ManeuverCanvasIcon(
@@ -724,7 +929,7 @@ fun ManeuverCanvasIcon(
                 text = roundaboutExit.toString(),
                 fontFamily = SystemMonoFont,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = TftWhite
             )
         }

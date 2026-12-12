@@ -5,6 +5,13 @@ enum class AppLanguage(val code: String, val shortLabel: String, val nativeLabel
     ENGLISH("en", "EN", "English")
 }
 
+enum class NavigationSourceMode {
+    /** Built-in free OSM routing with heading-up mini-map on vertical 128x160 TFT (Default) */
+    OSM_MINIMAP,
+    /** Reads Google Maps turn-by-turn notifications and renders landscape 160x128 TFT */
+    GOOGLE_MAPS
+}
+
 enum class ManeuverType(val code: String, val labelVi: String, val labelEn: String) {
     STRAIGHT("ST", "Đi thẳng", "Continue straight"),
     TURN_LEFT("TL", "Rẽ trái", "Turn left"),
@@ -32,14 +39,69 @@ enum class PacketFormat(val label: String, val description: String) {
     JSON("JSON ({...})", "Dễ đọc, dùng ArduinoJson trên ESP32-C3")
 }
 
+data class GeoPoint(
+    val lat: Double,
+    val lon: Double
+)
+
+data class PlaceSearchResult(
+    val displayName: String,
+    val shortName: String,
+    val subtitle: String,
+    val point: GeoPoint
+)
+
+data class OsmRouteStep(
+    val maneuver: ManeuverType,
+    val roundaboutExit: Int? = null,
+    val instruction: String,
+    val streetName: String,
+    val distanceMeters: Int,
+    val durationSeconds: Int,
+    val location: GeoPoint,
+    val polylineIndex: Int
+)
+
+data class OsmIntersectionBranch(
+    val origin: GeoPoint,
+    val endPoint: GeoPoint
+)
+
+data class OsmRoute(
+    val origin: GeoPoint,
+    val destination: GeoPoint,
+    val destinationName: String,
+    val polyline: List<GeoPoint>,
+    val steps: List<OsmRouteStep>,
+    val totalDistanceMeters: Int,
+    val totalDurationSeconds: Int,
+    val sideRoads: List<OsmIntersectionBranch> = emptyList()
+)
+
+/**
+ * Normalized point in the heading-up TFT mini-map viewport (x in 0..1, y in 0..1).
+ * Vehicle is anchored at (0.50f, 0.72f) heading straight UP.
+ */
+data class MiniMapPoint(
+    val x: Float,
+    val y: Float
+)
+
+data class MiniMapSegment(
+    val start: MiniMapPoint,
+    val end: MiniMapPoint
+)
+
 data class NavigationState(
     val isNavigating: Boolean = false,
+    val isOsmMode: Boolean = false,
     val maneuver: ManeuverType = ManeuverType.UNKNOWN,
     val roundaboutExit: Int? = null,
     val nextTurnDistance: String = "--",
     val nextTurnDistanceMeters: Int? = null,
     val instruction: String = "",
     val streetName: String = "",
+    val destinationName: String = "",
     val remainingDistance: String = "--",
     val remainingDistanceMeters: Int? = null,
     val initialTotalDistanceMeters: Int? = null,
@@ -49,6 +111,12 @@ data class NavigationState(
     val remainingTime: String = "--",
     val eta: String = "--:--",
     val speedKmh: Int? = null,
+    val miniMapPolyline: List<MiniMapPoint> = emptyList(),
+    val miniMapSideRoads: List<MiniMapSegment> = emptyList(),
+    val miniMapTurnPoint: MiniMapPoint? = null,
+    val miniMapScaleMeters: Int = 250,
+    val vehiclePosition: GeoPoint? = null,
+    val vehicleHeadingDeg: Float = 0f,
     val sourcePackage: String = "",
     val rawTitle: String = "",
     val rawText: String = "",
@@ -59,6 +127,7 @@ data class NavigationState(
 
 data class HudSettings(
     val language: AppLanguage = AppLanguage.VIETNAMESE,
+    val navigationSourceMode: NavigationSourceMode = NavigationSourceMode.OSM_MINIMAP,
     val packetFormat: PacketFormat = PacketFormat.PIPE,
     val stripVietnameseDiacritics: Boolean = true,
     val autoReconnect: Boolean = true,
@@ -71,6 +140,9 @@ data class HudSettings(
     val gpsTelemetryEnabled: Boolean = false,
     val darkTheme: Boolean = false
 ) {
+    val isOsmMiniMapDefault: Boolean
+        get() = navigationSourceMode == NavigationSourceMode.OSM_MINIMAP
+
     companion object {
         const val DEFAULT_SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
         const val DEFAULT_RX_CHAR_UUID = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -101,6 +173,6 @@ sealed class BleConnectionState {
 
 data class TransmissionLogEntry(
     val timestampMillis: Long,
-    val direction: String, // "TX", "MAP", "BLE", "SYS"
+    val direction: String,
     val message: String
 )

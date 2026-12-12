@@ -39,11 +39,9 @@ fun NdhNaviBrandMark(
         modifier = modifier.testTag("topbar_ndh_navi_brand")
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_ndh_navi_logo),
+            painter = painterResource(id = R.drawable.ic_ndh_app_icon),
             contentDescription = stringResource(R.string.app_name),
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
+            modifier = Modifier.size(30.dp)
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(

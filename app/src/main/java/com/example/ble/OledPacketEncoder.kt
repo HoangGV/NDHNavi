@@ -1,18 +1,57 @@
 package com.example.ble
 
 import com.example.model.HudSettings
+import com.example.model.NavigationSourceMode
 import com.example.model.NavigationState
 import com.example.model.PacketFormat
 import com.example.parser.GoogleMapsNotificationParser
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 object OledPacketEncoder {
 
     fun formatCurrentClock(nowMillis: Long = System.currentTimeMillis()): String {
         val sdf = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
         return sdf.format(Date(nowMillis))
+    }
+
+    /**
+     * Tells ESP32-C3 ST7735S which screen orientation & rendering mode to use:
+     * ROT|0 -> Portrait 128x160 (OSM Mini-Map mode, default)
+     * ROT|1 -> Landscape 160x128 (Google Maps Notification mode)
+     */
+    fun encodeOrientationPacket(mode: NavigationSourceMode): String {
+        val rot = if (mode == NavigationSourceMode.OSM_MINIMAP) 0 else 1
+        return "ROT|$rot\n"
+    }
+
+    /**
+     * Compact single-packet vector mini-map stream for ESP32-C3 ST7735S Portrait (128x86 canvas):
+     * MAP|x0,y0;x1,y1;...|tx,ty|scaleMeters|sx0,sy0-sx1,sy1;...\n
+     * Coordinates are integer pixels mapped directly to the 128x86 mini-map viewport (clipped in firmware).
+     */
+    fun encodeMiniMapPacket(state: NavigationState, canvasW: Int = 128, canvasH: Int = 86): String? {
+        if (!state.isNavigating || state.miniMapPolyline.size < 2) return null
+        val coordsStr = state.miniMapPolyline.take(16).joinToString(";") { pt ->
+            val px = (pt.x * canvasW).roundToInt().coerceIn(-64, canvasW + 64)
+            val py = (pt.y * canvasH).roundToInt().coerceIn(-64, canvasH + 64)
+            "$px,$py"
+        }
+        val turnStr = state.miniMapTurnPoint?.let { pt ->
+            val tx = (pt.x * canvasW).roundToInt().coerceIn(-32, canvasW + 32)
+            val ty = (pt.y * canvasH).roundToInt().coerceIn(-32, canvasH + 32)
+            "$tx,$ty"
+        } ?: "-1,-1"
+        val sideRoadsStr = state.miniMapSideRoads.take(6).joinToString(";") { seg ->
+            val x0 = (seg.start.x * canvasW).roundToInt().coerceIn(-64, canvasW + 64)
+            val y0 = (seg.start.y * canvasH).roundToInt().coerceIn(-64, canvasH + 64)
+            val x1 = (seg.end.x * canvasW).roundToInt().coerceIn(-64, canvasW + 64)
+            val y1 = (seg.end.y * canvasH).roundToInt().coerceIn(-64, canvasH + 64)
+            "$x0,$y0-$x1,$y1"
+        }
+        return "MAP|$coordsStr|$turnStr|${state.miniMapScaleMeters}|$sideRoadsStr\n"
     }
 
     fun encode(
@@ -38,7 +77,7 @@ object OledPacketEncoder {
         return when (settings.packetFormat) {
             PacketFormat.PIPE -> {
                 if (!state.isNavigating) {
-                    "NAV|IDLE|0m|Waiting for Maps|--|0m|--|--:--|0|$speed|0|$clock\n"
+                    "NAV|IDLE|0m|Waiting|--|0m|--|--:--|0|$speed|0|$clock\n"
                 } else {
                     listOf(
                         "NAV",
@@ -59,7 +98,7 @@ object OledPacketEncoder {
             PacketFormat.JSON -> {
                 val navFlag = if (state.isNavigating) 1 else 0
                 val mCode = if (state.isNavigating) state.maneuver.code else "IDLE"
-                val streetVal = if (state.isNavigating) street else "Waiting for Maps"
+                val streetVal = if (state.isNavigating) street else "Waiting"
                 buildString {
                     append('{')
                     append("\"nav\":").append(navFlag).append(',')
