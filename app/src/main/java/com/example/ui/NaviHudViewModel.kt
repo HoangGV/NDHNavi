@@ -17,7 +17,9 @@ import com.example.model.NavigationState
 import com.example.model.OsmRoute
 import com.example.model.PacketFormat
 import com.example.model.PlaceSearchResult
+import com.example.model.SavedOfflineRoute
 import com.example.model.TransmissionLogEntry
+import com.example.osm.OsmApiService
 import com.example.service.MapsNavigationListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -53,6 +55,18 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
     val osmErrorMessage: StateFlow<String?> = repo.osmErrorMessage
     val activeOsmRoute: StateFlow<OsmRoute?> = repo.activeOsmRoute
     val currentLocation: StateFlow<GeoPoint?> = repo.gpsTracker.currentLocation
+
+    // Offline routes & tile cache states
+    val savedOfflineRoutes: StateFlow<List<SavedOfflineRoute>> = repo.savedOfflineRoutes
+    val isDownloadingOffline: StateFlow<Boolean> = repo.isDownloadingOffline
+    val offlineDownloadProgress: StateFlow<String?> = repo.offlineDownloadProgress
+    val offlineStorageBytes: StateFlow<Long> = repo.offlineStorageBytes
+
+    private val _offlineSearchResults = MutableStateFlow<List<PlaceSearchResult>>(emptyList())
+    val offlineSearchResults: StateFlow<List<PlaceSearchResult>> = _offlineSearchResults.asStateFlow()
+
+    private val _isSearchingOfflinePlaces = MutableStateFlow(false)
+    val isSearchingOfflinePlaces: StateFlow<Boolean> = _isSearchingOfflinePlaces.asStateFlow()
 
     private val _hasNotificationAccess = MutableStateFlow(false)
     val hasNotificationAccess: StateFlow<Boolean> = _hasNotificationAccess.asStateFlow()
@@ -159,6 +173,45 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearSelectedDestination() {
         repo.clearSelectedDestination()
+    }
+
+    // --- Offline Pre-Downloaded Routes & Tile Cache Actions ---
+
+    fun searchOfflinePlaces(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _offlineSearchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _isSearchingOfflinePlaces.value = true
+            val bias = repo.gpsTracker.currentLocation.value
+                ?: repo.gpsTracker.seedLastKnownLocation()
+                ?: com.example.data.NavigationRepository.DEFAULT_FALLBACK_ORIGIN
+            _offlineSearchResults.value = OsmApiService.searchPlaces(trimmed, bias)
+            _isSearchingOfflinePlaces.value = false
+        }
+    }
+
+    fun downloadOfflineRouteForPlace(place: PlaceSearchResult) {
+        _offlineSearchResults.value = emptyList()
+        repo.downloadOfflineRouteForPlace(place)
+    }
+
+    fun downloadCurrentPreviewRouteOffline() {
+        repo.downloadCurrentPreviewRouteOffline()
+    }
+
+    fun startSavedOfflineRoute(saved: SavedOfflineRoute) {
+        repo.startSavedOfflineRoute(saved)
+    }
+
+    fun deleteSavedOfflineRoute(id: String) {
+        repo.deleteSavedOfflineRoute(id)
+    }
+
+    fun clearOfflineTileCache() {
+        repo.clearOfflineTileCache()
     }
 
     fun pullActiveGoogleMapsNotification() {

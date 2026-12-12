@@ -227,6 +227,7 @@ $jsonInclude
 #define COL_MUTED    0x8D18 // #8FA1C4
 
 Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_RST);
+GFXcanvas16 streetCanvas(90, 18); // Zero-flicker clipped LED marquee zone beside turn arrow
 
 String rxBuffer = "";
 bool bleConnected = false;
@@ -479,23 +480,24 @@ void drawNavArrow(int ox, int oy, int sz, const String& m, int exitNum, uint16_t
 }
 
 void drawPortraitStreetMarquee() {
-  // Large 12x16px bold text across full 128px width at y=27..44 inside cobalt banner
-  tft.fillRect(0, 26, 128, 19, COL_COBALT);
-  tft.setTextWrap(false);
-  tft.setTextSize(2);
-  tft.setTextColor(COL_WHITE);
+  // Large 12x16px bold LED-signboard text strictly clipped inside x=36..126, y=22..40 (never overlaps left arrow!)
+  streetCanvas.fillScreen(COL_COBALT);
+  streetCanvas.setTextWrap(false);
+  streetCanvas.setTextSize(2);
+  streetCanvas.setTextColor(COL_WHITE);
   int textWidth = streetName.length() * 12;
-  if (textWidth <= 122) {
-    tft.setCursor(4, 28);
-    tft.print(streetName);
+  if (textWidth <= 88) {
+    streetCanvas.setCursor(0, 1);
+    streetCanvas.print(streetName);
   } else {
-    int loopWidth = textWidth + 36;
-    int x = 4 - (marqueeOffsetPx % loopWidth);
-    tft.setCursor(x, 28);
-    tft.print(streetName);
-    tft.setCursor(x + loopWidth, 28);
-    tft.print(streetName);
+    int loopWidth = textWidth + 32;
+    int x = -(marqueeOffsetPx % loopWidth);
+    streetCanvas.setCursor(x, 1);
+    streetCanvas.print(streetName);
+    streetCanvas.setCursor(x + loopWidth, 1);
+    streetCanvas.print(streetName);
   }
+  tft.drawRGBBitmap(36, 22, streetCanvas.getBuffer(), 90, 18);
 }
 
 void renderTftPortrait() {
@@ -517,13 +519,13 @@ void renderTftPortrait() {
     return;
   }
 
-  // 1. Top Turn Banner (0..46): Arrow + Distance on top, Large Marquee Street Name below
+  // 1. Top Turn Banner (0..46): Fixed left arrow | Right zone: compact distance above + LARGER LED marquee street below
   tft.fillRect(0, 0, 128, 46, COL_COBALT);
-  drawNavArrow(6, 3, 22, maneuver, rbExit, COL_WHITE);
-  tft.setTextSize(2);
+  drawNavArrow(4, 9, 28, maneuver, rbExit, COL_WHITE);
+  tft.setTextSize(1);
   tft.setTextColor(COL_WHITE);
-  tft.setCursor(34, 6);
-  tft.print(nextDist.substring(0, 7));
+  tft.setCursor(36, 7);
+  tft.print(nextDist.substring(0, 12));
   drawPortraitStreetMarquee();
 
   // 2. Center Clipped Mini-Map Viewport (y=46..131, h=86)
@@ -684,9 +686,9 @@ void loop() {
   if (needRedraw) {
     needRedraw = false;
     renderDisplay();
-  } else if (isPortraitMode && navActive && (int)streetName.length() * 12 > 122) {
+  } else if (isPortraitMode && navActive && (int)streetName.length() * 12 > 88) {
     unsigned long now = millis();
-    if (now - lastMarqueeMillis >= 70UL) {
+    if (now - lastMarqueeMillis >= 65UL) {
       lastMarqueeMillis = now;
       marqueeOffsetPx += 2;
       drawPortraitStreetMarquee();

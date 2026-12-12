@@ -57,11 +57,26 @@ data class AppStrings(
 
     // Settings Screen Sections
     val settingsSectionNavMode: String,
+    val settingsSectionOffline: String,
     val settingsSectionMap: String,
     val settingsSectionBle: String,
     val settingsSectionDemo: String,
     val settingsSectionSpeed: String,
     val settingsSectionGeneral: String,
+
+    // Offline Maps & Pre-downloaded Routes
+    val offlineIntroSub: String,
+    val offlineSearchPlaceholder: String,
+    val btnSaveCurrentRoute: String,
+    val offlineDownloadingLabel: (String) -> String,
+    val offlineSavedEmpty: String,
+    val btnLaunchOffline: String,
+    val btnDeleteOffline: String,
+    val offlineStorageLabel: (String) -> String,
+    val btnClearTileCache: String,
+    val snackOfflineSaved: String,
+    val snackOfflineStarted: (String) -> String,
+    val snackOfflineCacheCleared: String,
 
     // Navigation Mode Switch (OSM Portrait default vs Google Maps Landscape)
     val osmModeTitle: String,
@@ -178,11 +193,25 @@ private val VietnameseStrings = AppStrings(
     metricClock = "Giờ hiện tại",
 
     settingsSectionNavMode = "CHẾ ĐỘ DẪN ĐƯỜNG",
+    settingsSectionOffline = "BẢN ĐỒ & TUYẾN OFFLINE",
     settingsSectionMap = "KẾT NỐI GOOGLE MAPS",
     settingsSectionBle = "BLUETOOTH BLE · ESP32-C3 SUPERMINI",
     settingsSectionDemo = "CHẾ ĐỘ DEMO MÀN HÌNH TFT",
     settingsSectionSpeed = "ĐỌC TỐC ĐỘ DI CHUYỂN",
     settingsSectionGeneral = "NGÔN NGỮ & GIAO DIỆN",
+
+    offlineIntroSub = "Tải trước tuyến đường + mảnh bản đồ hành lang khi ở nhà (~300 KB/tuyến, không làm nặng app). Tuyến đang chạy tự lưu để tiếp tục khi tắt/mở lại không mạng.",
+    offlineSearchPlaceholder = "Tìm điểm đến để tải trước offline...",
+    btnSaveCurrentRoute = "Lưu tuyến đang xem về máy",
+    offlineDownloadingLabel = { progress -> "Đang tải tuyến & mảnh bản đồ: $progress" },
+    offlineSavedEmpty = "Chưa có tuyến offline nào. Hãy tìm điểm đến ở trên khi có Wi-Fi để tải sẵn.",
+    btnLaunchOffline = "Dẫn đường",
+    btnDeleteOffline = "Xóa tuyến offline",
+    offlineStorageLabel = { size -> "Dung lượng bản đồ offline: $size" },
+    btnClearTileCache = "Xóa đệm bản đồ",
+    snackOfflineSaved = "Đang tải tuyến đường & bản đồ về máy...",
+    snackOfflineStarted = { dest -> "Đang dẫn đường offline tới $dest" },
+    snackOfflineCacheCleared = "Đã dọn dẹp bộ nhớ đệm mảnh bản đồ",
 
     osmModeTitle = "Dẫn đường bản đồ OSM (Mặc định)",
     osmModeSubOn = "Miễn phí hoàn toàn · TFT dọc 128×160 hiển thị mini-map & vị trí xe",
@@ -293,11 +322,25 @@ private val EnglishStrings = AppStrings(
     metricClock = "Current time",
 
     settingsSectionNavMode = "NAVIGATION MODE",
+    settingsSectionOffline = "OFFLINE ROUTES & MAP CACHE",
     settingsSectionMap = "GOOGLE MAPS CONNECTION",
     settingsSectionBle = "BLUETOOTH BLE · ESP32-C3 SUPERMINI",
     settingsSectionDemo = "TFT DISPLAY DEMO MODE",
     settingsSectionSpeed = "SPEED READING",
     settingsSectionGeneral = "LANGUAGE & APPEARANCE",
+
+    offlineIntroSub = "Pre-download route + corridor map tiles on Wi-Fi (~300 KB/trip, zero app bloat). Active trips auto-resume even if you reopen offline.",
+    offlineSearchPlaceholder = "Search destination to download offline...",
+    btnSaveCurrentRoute = "Save current route for offline",
+    offlineDownloadingLabel = { progress -> "Downloading route & map tiles: $progress" },
+    offlineSavedEmpty = "No offline trips yet. Search a destination above on Wi-Fi to save it.",
+    btnLaunchOffline = "Navigate",
+    btnDeleteOffline = "Delete offline route",
+    offlineStorageLabel = { size -> "Offline map storage: $size" },
+    btnClearTileCache = "Clear Map Cache",
+    snackOfflineSaved = "Downloading route & corridor map tiles...",
+    snackOfflineStarted = { dest -> "Starting offline navigation to $dest" },
+    snackOfflineCacheCleared = "Cleared cached map tiles",
 
     osmModeTitle = "Built-in OSM Mini-Map (Default)",
     osmModeSubOn = "100% free · Portrait 128×160 TFT with live road mini-map & vehicle position",

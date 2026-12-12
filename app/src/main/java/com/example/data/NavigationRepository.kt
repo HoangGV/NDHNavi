@@ -38,6 +38,7 @@ class NavigationRepository(private val appContext: Context) {
 
     val settingsRepository = SettingsRepository(appContext)
     val gpsTracker = GpsTelemetryTracker(appContext)
+    val offlineRouteStore = com.example.osm.OfflineRouteStore(appContext)
 
     private val _logs = MutableStateFlow<List<TransmissionLogEntry>>(emptyList())
     val logs: StateFlow<List<TransmissionLogEntry>> = _logs.asStateFlow()
@@ -83,10 +84,25 @@ class NavigationRepository(private val appContext: Context) {
     private val _activeOsmRoute = MutableStateFlow<OsmRoute?>(null)
     val activeOsmRoute: StateFlow<OsmRoute?> = _activeOsmRoute.asStateFlow()
 
+    // Offline trips & tile storage management
+    private val _savedOfflineRoutes = MutableStateFlow<List<com.example.model.SavedOfflineRoute>>(emptyList())
+    val savedOfflineRoutes: StateFlow<List<com.example.model.SavedOfflineRoute>> = _savedOfflineRoutes.asStateFlow()
+
+    private val _isDownloadingOffline = MutableStateFlow(false)
+    val isDownloadingOffline: StateFlow<Boolean> = _isDownloadingOffline.asStateFlow()
+
+    private val _offlineDownloadProgress = MutableStateFlow<String?>(null)
+    val offlineDownloadProgress: StateFlow<String?> = _offlineDownloadProgress.asStateFlow()
+
+    private val _offlineStorageBytes = MutableStateFlow(0L)
+    val offlineStorageBytes: StateFlow<Long> = _offlineStorageBytes.asStateFlow()
+
     private var simulationJob: Job? = null
     private var simulationStepIndex = 0
     private var heartbeatJob: Job? = null
     private var clockJob: Job? = null
+    private var rerouteJob: Job? = null
+    private var lastRerouteAttemptMillis = 0L
     private var lastSentPacket: String = ""
     private var lastSentMiniMap: String = ""
     private var lastGoogleMapsState: NavigationState? = null
@@ -192,6 +208,8 @@ class NavigationRepository(private val appContext: Context) {
 
     init {
         appendLog("SYS", "NDH Navi sẵn sàng.")
+        restorePersistedActiveRoute()
+        refreshOfflineRoutes()
 
         scope.launch {
             var prevMode: NavigationSourceMode? = null
@@ -254,6 +272,9 @@ class NavigationRepository(private val appContext: Context) {
                     )
                     _navigationState.value = updated
                     transmitCurrentState(force = false)
+                    if (updated.isOffRoute) {
+                        tryOnlineReroute(pos, activeRoute)
+                    }
                 } else if (!_isSimulating.value) {
                     val cur = _navigationState.value
                     if (cur.isNavigating && !cur.isOsmMode) {
@@ -400,10 +421,59 @@ class NavigationRepository(private val appContext: Context) {
         }
     }
 
-    fun startOsmNavigation() {
-        val route = _previewRoute.value ?: return
+    private fun restorePersistedActiveRoute() {
+        val restored = offlineRouteStore.loadActiveRoute() ?: return
+        _activeOsmRoute.value = restored
+        _previewRoute.value = restored
+        val startPos = gpsTracker.currentLocation.value
+            ?: gpsTracker.seedLastKnownLocation()
+            ?: restored.origin
+        val state = OsmMiniMapProjector.computeNavigationState(
+            route = restored,
+            vehiclePos = startPos,
+            gpsBearingDeg = gpsTracker.bearingDegrees.value,
+            speedKmh = gpsTracker.speedKmh.value,
+            isSimulation = false
+        )
+        _navigationState.value = state
+        appendLog("SYS", "Đã khôi phục tuyến đang đi: ${restored.destinationName}")
+    }
+
+    private fun tryOnlineReroute(currentPos: GeoPoint, currentRoute: OsmRoute) {
+        val now = System.currentTimeMillis()
+        if (rerouteJob?.isActive == true || now - lastRerouteAttemptMillis < 12_000L) return
+        lastRerouteAttemptMillis = now
+        rerouteJob = scope.launch {
+            val newRoute = OsmApiService.fetchRoute(
+                origin = currentPos,
+                destination = currentRoute.destination,
+                destinationName = currentRoute.destinationName
+            )
+            if (newRoute != null && _activeOsmRoute.value != null) {
+                _activeOsmRoute.value = newRoute
+                _previewRoute.value = newRoute
+                offlineRouteStore.saveActiveRoute(newRoute)
+                val refreshed = OsmMiniMapProjector.computeNavigationState(
+                    route = newRoute,
+                    vehiclePos = currentPos,
+                    gpsBearingDeg = gpsTracker.bearingDegrees.value,
+                    speedKmh = gpsTracker.speedKmh.value,
+                    isSimulation = false
+                )
+                _navigationState.value = refreshed
+                transmitCurrentState(force = true)
+                appendLog("MAP", "Đã tự tính lại tuyến mới tới ${newRoute.destinationName}")
+            }
+            // If offline (newRoute == null), live Offline Rejoin Guidance remains active automatically!
+        }
+    }
+
+    fun startOsmNavigation(routeOverride: OsmRoute? = null) {
+        val route = routeOverride ?: _previewRoute.value ?: return
         if (_isSimulating.value) stopSimulation()
+        _previewRoute.value = route
         _activeOsmRoute.value = route
+        offlineRouteStore.saveActiveRoute(route)
         if (gpsTracker.hasLocationPermission()) {
             gpsTracker.start()
         }
@@ -427,7 +497,9 @@ class NavigationRepository(private val appContext: Context) {
 
     fun stopOsmNavigation() {
         if (_isSimulating.value) stopSimulation()
+        rerouteJob?.cancel()
         _activeOsmRoute.value = null
+        offlineRouteStore.clearActiveRoute()
         _navigationState.value = NavigationState(
             isNavigating = false,
             isOsmMode = true,
@@ -442,6 +514,69 @@ class NavigationRepository(private val appContext: Context) {
         _selectedDestination.value = null
         _previewRoute.value = null
         _osmErrorMessage.value = null
+    }
+
+    // --- Offline Pre-Downloaded Routes & Tile Cache ---
+
+    fun refreshOfflineRoutes() {
+        _savedOfflineRoutes.value = offlineRouteStore.listSavedRoutes()
+        _offlineStorageBytes.value = offlineRouteStore.totalOfflineStorageBytes()
+    }
+
+    fun downloadOfflineRouteForPlace(place: PlaceSearchResult) {
+        if (_isDownloadingOffline.value) return
+        scope.launch {
+            _isDownloadingOffline.value = true
+            _offlineDownloadProgress.value = "0%"
+            val origin = gpsTracker.currentLocation.value
+                ?: gpsTracker.seedLastKnownLocation()
+                ?: DEFAULT_FALLBACK_ORIGIN
+            val route = OsmApiService.fetchRoute(origin, place.point, place.shortName)
+            if (route != null) {
+                offlineRouteStore.downloadAndSaveOfflineRoute(route) { done, total ->
+                    val pct = if (total > 0) (done * 100 / total) else 100
+                    _offlineDownloadProgress.value = "$pct% ($done/$total)"
+                }
+                refreshOfflineRoutes()
+            }
+            _offlineDownloadProgress.value = null
+            _isDownloadingOffline.value = false
+        }
+    }
+
+    fun downloadCurrentPreviewRouteOffline() {
+        val route = _previewRoute.value ?: _activeOsmRoute.value ?: return
+        if (_isDownloadingOffline.value) return
+        scope.launch {
+            _isDownloadingOffline.value = true
+            _offlineDownloadProgress.value = "0%"
+            offlineRouteStore.downloadAndSaveOfflineRoute(route) { done, total ->
+                val pct = if (total > 0) (done * 100 / total) else 100
+                _offlineDownloadProgress.value = "$pct% ($done/$total)"
+            }
+            refreshOfflineRoutes()
+            _offlineDownloadProgress.value = null
+            _isDownloadingOffline.value = false
+        }
+    }
+
+    fun startSavedOfflineRoute(saved: com.example.model.SavedOfflineRoute) {
+        scope.launch {
+            if (_settings.value.navigationSourceMode != NavigationSourceMode.OSM_MINIMAP) {
+                settingsRepository.updateNavigationSourceMode(NavigationSourceMode.OSM_MINIMAP)
+            }
+            startOsmNavigation(saved.route)
+        }
+    }
+
+    fun deleteSavedOfflineRoute(id: String) {
+        offlineRouteStore.deleteSavedRoute(id)
+        refreshOfflineRoutes()
+    }
+
+    fun clearOfflineTileCache() {
+        offlineRouteStore.clearTileCache()
+        refreshOfflineRoutes()
     }
 
     // --- Google Maps Notification Listener (works WITHOUT ESP32 connected!) ---

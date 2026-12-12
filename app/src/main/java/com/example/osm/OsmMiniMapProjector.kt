@@ -28,6 +28,7 @@ object OsmMiniMapProjector {
     private const val EARTH_RADIUS_M = 6_371_000.0
     private const val VEHICLE_ANCHOR_X = 0.50f
     private const val VEHICLE_ANCHOR_Y = 0.72f
+    const val OFF_ROUTE_THRESHOLD_METERS = 45.0
 
     fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
         val dLat = Math.toRadians(b.lat - a.lat)
@@ -99,6 +100,9 @@ object OsmMiniMapProjector {
         val idx = (forcedPolylineIndex ?: findNearestPolylineIndex(poly, vehiclePos))
             .coerceIn(0, poly.lastIndex)
         val snappedPos = poly[idx]
+        val distFromRouteM = if (forcedPolylineIndex != null) 0.0 else distanceMeters(vehiclePos, snappedPos)
+        val isOffRoute = !isSimulation && forcedPolylineIndex == null && distFromRouteM > OFF_ROUTE_THRESHOLD_METERS
+        val anchorPos = if (isOffRoute) vehiclePos else snappedPos
 
         // Heading: use GPS bearing when moving briskly, otherwise local polyline tangent
         val tangentBearing = when {
@@ -107,6 +111,8 @@ object OsmMiniMapProjector {
             else -> 0f
         }
         val heading = if (gpsBearingDeg != null && (speedKmh ?: 0) >= 6 && !isSimulation) {
+            gpsBearingDeg
+        } else if (isOffRoute && gpsBearingDeg != null) {
             gpsBearingDeg
         } else {
             tangentBearing
@@ -144,23 +150,29 @@ object OsmMiniMapProjector {
         for (i in idx until stepEnd) {
             distToTurnM += distanceMeters(poly[i], poly[i + 1])
         }
-        val nextTurnMeters = distToTurnM.roundToInt().coerceAtLeast(0)
+        val nextTurnMeters = if (isOffRoute) {
+            distFromRouteM.roundToInt().coerceAtLeast(1)
+        } else {
+            distToTurnM.roundToInt().coerceAtLeast(0)
+        }
 
         // Remaining time scaled cleanly from OSRM total duration (or speed)
+        val effectiveRemainingM = if (isOffRoute) remainingM + distFromRouteM else remainingM
         val remainingDurationSec = if (route.totalDistanceMeters > 0) {
-            ((remainingM / route.totalDistanceMeters.toDouble()) * route.totalDurationSeconds)
+            ((effectiveRemainingM / route.totalDistanceMeters.toDouble()) * route.totalDurationSeconds)
                 .roundToInt()
                 .coerceAtLeast(0)
         } else {
             val effectiveSpeedMs = ((speedKmh ?: 30).coerceAtLeast(10)) / 3.6
-            (remainingM / effectiveSpeedMs).roundToInt()
+            (effectiveRemainingM / effectiveSpeedMs).roundToInt()
         }
 
         val etaMillis = nowMillis + remainingDurationSec * 1000L
         val etaStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(etaMillis))
 
-        // Dynamic zoom scale for mini-map: tighter near turns, wider at higher speeds
+        // Dynamic zoom scale for mini-map: zoom out slightly when off-route so rejoin point stays visible
         val viewportHalfWidthMeters = when {
+            isOffRoute -> (distFromRouteM * 1.45).coerceIn(160.0, 420.0)
             nextTurnMeters < 140 -> 130.0
             (speedKmh ?: 0) >= 55 -> 260.0
             else -> 185.0
@@ -169,37 +181,73 @@ object OsmMiniMapProjector {
         val projectedPoints = projectHeadingUpMiniMap(
             polyline = poly,
             centerIndex = idx,
-            vehicle = snappedPos,
+            vehicle = anchorPos,
             headingDeg = heading,
             halfWidthMeters = viewportHalfWidthMeters
         )
         val projectedSideRoads = projectNearbySideRoads(
             sideRoads = route.sideRoads,
-            vehicle = snappedPos,
+            vehicle = anchorPos,
             headingDeg = heading,
             halfWidthMeters = viewportHalfWidthMeters
         )
         val turnMiniPt = projectPointHeadingUp(
-            origin = snappedPos,
+            origin = anchorPos,
             target = nextStep.location,
             headingDeg = heading,
             halfWidthMeters = viewportHalfWidthMeters
         )
+        val rejoinMiniPt = if (isOffRoute) {
+            projectPointHeadingUp(
+                origin = anchorPos,
+                target = snappedPos,
+                headingDeg = heading,
+                halfWidthMeters = viewportHalfWidthMeters
+            )
+        } else {
+            null
+        }
 
-        val effectiveManeuver = if (remainingM <= 25.0) ManeuverType.ARRIVE else nextStep.maneuver
+        val effectiveManeuver = when {
+            isOffRoute -> {
+                val bearingToRoute = bearingDegrees(vehiclePos, snappedPos)
+                val delta = ((bearingToRoute - heading + 540f) % 360f) - 180f
+                when {
+                    kotlin.math.abs(delta) >= 125f -> ManeuverType.UTURN_LEFT
+                    delta < -28f -> ManeuverType.TURN_LEFT
+                    delta > 28f -> ManeuverType.TURN_RIGHT
+                    else -> ManeuverType.STRAIGHT
+                }
+            }
+            remainingM <= 25.0 -> ManeuverType.ARRIVE
+            else -> nextStep.maneuver
+        }
+
+        val effectiveStreet = if (isOffRoute) {
+            val targetName = nextStep.streetName.ifBlank { route.destinationName }
+            "Quay lại tuyến · $targetName"
+        } else {
+            nextStep.streetName.ifBlank { route.destinationName }
+        }
+        val effectiveInstruction = if (isOffRoute) {
+            "Lệch tuyến ${GoogleMapsNotificationParser.formatMeters(nextTurnMeters)} — quay lại ngã rẽ"
+        } else {
+            nextStep.instruction
+        }
 
         return NavigationState(
             isNavigating = true,
             isOsmMode = true,
+            isOffRoute = isOffRoute,
             maneuver = effectiveManeuver,
-            roundaboutExit = nextStep.roundaboutExit,
+            roundaboutExit = if (isOffRoute) null else nextStep.roundaboutExit,
             nextTurnDistance = GoogleMapsNotificationParser.formatMeters(nextTurnMeters),
             nextTurnDistanceMeters = nextTurnMeters,
-            instruction = nextStep.instruction,
-            streetName = nextStep.streetName.ifBlank { route.destinationName },
+            instruction = effectiveInstruction,
+            streetName = effectiveStreet,
             destinationName = route.destinationName,
-            remainingDistance = GoogleMapsNotificationParser.formatMeters(remainingM.roundToInt()),
-            remainingDistanceMeters = remainingM.roundToInt(),
+            remainingDistance = GoogleMapsNotificationParser.formatMeters(effectiveRemainingM.roundToInt()),
+            remainingDistanceMeters = effectiveRemainingM.roundToInt(),
             initialTotalDistanceMeters = totalM.roundToInt(),
             traveledDistance = GoogleMapsNotificationParser.formatMeters(traveledM.roundToInt()),
             traveledDistanceMeters = traveledM.roundToInt(),
@@ -209,9 +257,10 @@ object OsmMiniMapProjector {
             speedKmh = speedKmh,
             miniMapPolyline = projectedPoints,
             miniMapSideRoads = projectedSideRoads,
-            miniMapTurnPoint = turnMiniPt,
+            miniMapTurnPoint = if (isOffRoute) rejoinMiniPt else turnMiniPt,
+            miniMapRejoinPoint = rejoinMiniPt,
             miniMapScaleMeters = (viewportHalfWidthMeters * 2.0).roundToInt(),
-            vehiclePosition = snappedPos,
+            vehiclePosition = anchorPos,
             vehicleHeadingDeg = heading,
             isSimulation = isSimulation,
             updatedAtMillis = nowMillis

@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +33,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -61,6 +64,7 @@ import com.example.ui.theme.TftWhite
 
 private val TftSideRoadStroke = Color(0xFF64748B)
 private val TftSideRoadCasing = Color(0xFF1E293B)
+private val TftOffRouteBanner = Color(0xFFB45309)
 
 /**
  * Pure TFT 1.8" ST7735S display simulator — displays ONLY the screen content itself
@@ -139,8 +143,9 @@ private fun PortraitOsmMiniMapTftContent(
     val microSp = (unitH * 5.2f).coerceIn(8.5f, 12f).sp
     val smallSp = (unitH * 6.5f).coerceIn(10f, 14f).sp
     val medSp = (unitH * 7.8f).coerceIn(11.5f, 16f).sp
-    val streetSp = (unitH * 9.8f).coerceIn(14.5f, 20f).sp
-    val heroSp = (unitH * 11.2f).coerceIn(16f, 23f).sp
+    // Distance is compact & crisp; street name below it is LARGER like a dedicated LED ticker!
+    val distSp = (unitH * 8.4f).coerceIn(11.5f, 16f).sp
+    val streetSp = (unitH * 12.6f).coerceIn(17.5f, 25f).sp
     val clockSp = (unitH * 15f).coerceIn(20f, 32f).sp
 
     if (!navigationState.isNavigating) {
@@ -189,79 +194,101 @@ private fun PortraitOsmMiniMapTftContent(
         rawStreet
     }
 
-    val arrowColor = when (navigationState.maneuver) {
-        ManeuverType.ARRIVE -> TftEmeraldAccent
-        ManeuverType.SHARP_LEFT,
-        ManeuverType.SHARP_RIGHT,
-        ManeuverType.UTURN_LEFT,
-        ManeuverType.UTURN_RIGHT -> TftAmberAccent
+    val arrowColor = when {
+        navigationState.isOffRoute -> TftAmberAccent
+        navigationState.maneuver == ManeuverType.ARRIVE -> TftEmeraldAccent
+        navigationState.maneuver in setOf(
+            ManeuverType.SHARP_LEFT,
+            ManeuverType.SHARP_RIGHT,
+            ManeuverType.UTURN_LEFT,
+            ManeuverType.UTURN_RIGHT
+        ) -> TftAmberAccent
         else -> TftWhite
     }
 
+    val bannerBg = if (navigationState.isOffRoute) TftOffRouteBanner else TftHeaderCobalt
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // 1. Top Turn Banner (46 / 160 px): Turn Icon + Distance on Row 1; Full-width Large Marquee Street Name on Row 2
-        Column(
+        // 1. Top Turn Banner (46 / 160 px):
+        // Left fixed arrow slot | Right clipped LED-signboard zone (Distance on top, LARGER marquee Street Name below)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(46f)
-                .background(TftHeaderCobalt)
+                .background(bannerBg)
                 .clipToBounds()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Row(
+            // Fixed Turn Arrow Slot (never overlapped by scrolling street name)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxHeight(0.84f)
+                    .aspectRatio(1f),
+                contentAlignment = Alignment.Center
             ) {
                 ManeuverCanvasIcon(
                     maneuver = navigationState.maneuver,
                     roundaboutExit = navigationState.roundaboutExit,
                     tint = arrowColor,
-                    modifier = Modifier
-                        .fillMaxHeight(0.9f)
-                        .aspectRatio(1f)
-                )
-                Text(
-                    text = navigationState.nextTurnDistance,
-                    style = TextStyle(
-                        fontFamily = SystemUiFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = heroSp,
-                        lineHeight = heroSp * 1.0f,
-                        color = TftWhite,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // Full-width, large, bold, continuously scrolling street name for easy reading on 1.8" TFT
-            Text(
-                text = displayStreet,
-                style = TextStyle(
-                    fontFamily = SystemUiFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = streetSp,
-                    lineHeight = streetSp * 1.08f,
-                    color = TftWhite
-                ),
-                maxLines = 1,
-                softWrap = false,
+            // Clipped Right Text Zone: compact m/km distance above + LARGER LED-marquee street name below
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .basicMarquee(
-                        iterations = Int.MAX_VALUE,
-                        repeatDelayMillis = 800,
-                        initialDelayMillis = 500,
-                        velocity = 34.dp
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clipToBounds(),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = navigationState.nextTurnDistance,
+                    style = TextStyle(
+                        fontFamily = SystemMonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = distSp,
+                        lineHeight = distSp * 1.02f,
+                        color = TftWhite.copy(alpha = 0.90f),
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // Dedicated LED-signboard infinite marquee clipped strictly inside this right box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clipToBounds()
+                ) {
+                    Text(
+                        text = displayStreet,
+                        style = TextStyle(
+                            fontFamily = SystemUiFont,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = streetSp,
+                            lineHeight = streetSp * 1.04f,
+                            color = TftWhite
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                animationMode = MarqueeAnimationMode.Immediately,
+                                repeatDelayMillis = 0,
+                                initialDelayMillis = 200,
+                                spacing = MarqueeSpacing(28.dp),
+                                velocity = 34.dp
+                            )
+                            .testTag("tft_portrait_street_marquee")
                     )
-                    .testTag("tft_portrait_street_marquee")
-            )
+                }
+            }
         }
 
         // 2. Center Heading-Up Live Mini-Map Viewport (86 / 160 px) — STRICTLY CLIPPED TO BOUNDS
@@ -276,6 +303,7 @@ private fun PortraitOsmMiniMapTftContent(
                 polyline = navigationState.miniMapPolyline,
                 sideRoads = navigationState.miniMapSideRoads,
                 turnPoint = navigationState.miniMapTurnPoint,
+                rejoinPoint = navigationState.miniMapRejoinPoint,
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
@@ -352,6 +380,7 @@ private fun MiniMapVectorCanvas(
     polyline: List<MiniMapPoint>,
     sideRoads: List<MiniMapSegment>,
     turnPoint: MiniMapPoint?,
+    rejoinPoint: MiniMapPoint?,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier.clipToBounds()) {
@@ -413,7 +442,23 @@ private fun MiniMapVectorCanvas(
             )
         }
 
-        // 4. Upcoming turn junction highlight dot
+        // 4. Off-route offline return guide vector (dashed amber line from vehicle back to missed junction)
+        val vx = w * 0.50f
+        val vy = h * 0.72f
+        if (rejoinPoint != null) {
+            val rx = rejoinPoint.x * w
+            val ry = rejoinPoint.y * h
+            drawLine(
+                color = TftAmberAccent,
+                start = Offset(vx, vy),
+                end = Offset(rx, ry),
+                strokeWidth = w * 0.032f,
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
+            )
+        }
+
+        // 5. Upcoming turn / rejoin junction highlight dot
         if (turnPoint != null && turnPoint.x in 0.0f..1.0f && turnPoint.y in 0.0f..1.0f) {
             val tx = turnPoint.x * w
             val ty = turnPoint.y * h
@@ -421,9 +466,7 @@ private fun MiniMapVectorCanvas(
             drawCircle(TftAmberAccent, radius = w * 0.030f, center = Offset(tx, ty))
         }
 
-        // 5. Fixed heading-up vehicle chevron anchored at (0.50, 0.72) pointing UP
-        val vx = w * 0.50f
-        val vy = h * 0.72f
+        // 6. Fixed heading-up vehicle chevron anchored at (0.50, 0.72) pointing UP
         val r = w * 0.065f
         drawCircle(TftHeaderCobalt.copy(alpha = 0.28f), radius = r * 1.9f, center = Offset(vx, vy))
         val chevron = Path().apply {

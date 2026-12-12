@@ -92,9 +92,19 @@ data class MiniMapSegment(
     val end: MiniMapPoint
 )
 
+data class SavedOfflineRoute(
+    val id: String,
+    val title: String,
+    val route: OsmRoute,
+    val tileCount: Int,
+    val sizeBytes: Long,
+    val savedAtMillis: Long
+)
+
 data class NavigationState(
     val isNavigating: Boolean = false,
     val isOsmMode: Boolean = false,
+    val isOffRoute: Boolean = false,
     val maneuver: ManeuverType = ManeuverType.UNKNOWN,
     val roundaboutExit: Int? = null,
     val nextTurnDistance: String = "--",
@@ -114,6 +124,7 @@ data class NavigationState(
     val miniMapPolyline: List<MiniMapPoint> = emptyList(),
     val miniMapSideRoads: List<MiniMapSegment> = emptyList(),
     val miniMapTurnPoint: MiniMapPoint? = null,
+    val miniMapRejoinPoint: MiniMapPoint? = null,
     val miniMapScaleMeters: Int = 250,
     val vehiclePosition: GeoPoint? = null,
     val vehicleHeadingDeg: Float = 0f,

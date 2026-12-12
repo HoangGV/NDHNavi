@@ -122,6 +122,14 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
     val activeOsmRoute by viewModel.activeOsmRoute.collectAsStateWithLifecycle()
     val currentLocation by viewModel.currentLocation.collectAsStateWithLifecycle()
 
+    // Offline pre-downloaded routes states
+    val savedOfflineRoutes by viewModel.savedOfflineRoutes.collectAsStateWithLifecycle()
+    val offlineSearchResults by viewModel.offlineSearchResults.collectAsStateWithLifecycle()
+    val isSearchingOfflinePlaces by viewModel.isSearchingOfflinePlaces.collectAsStateWithLifecycle()
+    val isDownloadingOffline by viewModel.isDownloadingOffline.collectAsStateWithLifecycle()
+    val offlineDownloadProgress by viewModel.offlineDownloadProgress.collectAsStateWithLifecycle()
+    val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
+
     val strings = remember(settings.language) { stringsFor(settings.language) }
 
     DisposableEffect(lifecycleOwner) {
@@ -367,7 +375,43 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                         hasBlePermissions = hasBlePermissions,
                                         isBluetoothEnabled = isBluetoothEnabled,
                                         hasLocationPermission = hasLocationPermission,
+                                        savedOfflineRoutes = savedOfflineRoutes,
+                                        hasCurrentRoute = previewRoute != null || activeOsmRoute != null,
+                                        offlineSearchResults = offlineSearchResults,
+                                        isSearchingOfflinePlaces = isSearchingOfflinePlaces,
+                                        isDownloadingOffline = isDownloadingOffline,
+                                        offlineDownloadProgress = offlineDownloadProgress,
+                                        offlineStorageBytes = offlineStorageBytes,
                                         onNavigationSourceModeChange = { viewModel.setNavigationSourceMode(it) },
+                                        onSearchOfflinePlaces = { viewModel.searchOfflinePlaces(it) },
+                                        onDownloadOfflinePlace = { place ->
+                                            viewModel.downloadOfflineRouteForPlace(place)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackOfflineSaved)
+                                            }
+                                        },
+                                        onDownloadCurrentRouteOffline = {
+                                            viewModel.downloadCurrentPreviewRouteOffline()
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackOfflineSaved)
+                                            }
+                                        },
+                                        onStartSavedOfflineRoute = { saved ->
+                                            viewModel.startSavedOfflineRoute(saved)
+                                            navigateToRoute(ROUTE_HOME)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackOfflineStarted(saved.title))
+                                            }
+                                        },
+                                        onDeleteSavedOfflineRoute = { id ->
+                                            viewModel.deleteSavedOfflineRoute(id)
+                                        },
+                                        onClearOfflineTileCache = {
+                                            viewModel.clearOfflineTileCache()
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackOfflineCacheCleared)
+                                            }
+                                        },
                                         onLanguageChange = { viewModel.setLanguage(it) },
                                         onDarkThemeChange = { viewModel.setDarkTheme(it) },
                                         onOpenNotificationSettings = openNotificationListenerSettings,

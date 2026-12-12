@@ -38,7 +38,10 @@ import com.example.model.BleConnectionState
 import com.example.model.BleDeviceItem
 import com.example.model.HudSettings
 import com.example.model.NavigationSourceMode
+import com.example.model.PlaceSearchResult
+import com.example.model.SavedOfflineRoute
 import com.example.ui.components.BleSettingsSection
+import com.example.ui.components.OfflineMapsSettingsSection
 import com.example.ui.i18n.LocalAppStrings
 
 @Composable
@@ -52,7 +55,20 @@ fun SettingsScreen(
     hasBlePermissions: Boolean,
     isBluetoothEnabled: Boolean,
     hasLocationPermission: Boolean,
+    savedOfflineRoutes: List<SavedOfflineRoute>,
+    hasCurrentRoute: Boolean,
+    offlineSearchResults: List<PlaceSearchResult>,
+    isSearchingOfflinePlaces: Boolean,
+    isDownloadingOffline: Boolean,
+    offlineDownloadProgress: String?,
+    offlineStorageBytes: Long,
     onNavigationSourceModeChange: (NavigationSourceMode) -> Unit,
+    onSearchOfflinePlaces: (String) -> Unit,
+    onDownloadOfflinePlace: (PlaceSearchResult) -> Unit,
+    onDownloadCurrentRouteOffline: () -> Unit,
+    onStartSavedOfflineRoute: (SavedOfflineRoute) -> Unit,
+    onDeleteSavedOfflineRoute: (String) -> Unit,
+    onClearOfflineTileCache: () -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -111,7 +127,28 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Connect Google Maps (for when OSM mode is turned OFF)
+            // 2. Offline Pre-Downloaded Routes & Corridor Map Cache
+            item {
+                SettingsSectionHeader(text = strings.settingsSectionOffline)
+                Spacer(modifier = Modifier.height(8.dp))
+                OfflineMapsSettingsSection(
+                    savedRoutes = savedOfflineRoutes,
+                    hasCurrentRoute = hasCurrentRoute,
+                    offlineSearchResults = offlineSearchResults,
+                    isSearchingPlaces = isSearchingOfflinePlaces,
+                    isDownloading = isDownloadingOffline,
+                    downloadProgress = offlineDownloadProgress,
+                    storageBytes = offlineStorageBytes,
+                    onSearchPlaces = onSearchOfflinePlaces,
+                    onDownloadPlace = onDownloadOfflinePlace,
+                    onDownloadCurrentRoute = onDownloadCurrentRouteOffline,
+                    onStartSavedRoute = onStartSavedOfflineRoute,
+                    onDeleteSavedRoute = onDeleteSavedOfflineRoute,
+                    onClearTileCache = onClearOfflineTileCache
+                )
+            }
+
+            // 3. Connect Google Maps (for when OSM mode is turned OFF)
             item {
                 SettingsSectionHeader(text = strings.settingsSectionMap)
                 Spacer(modifier = Modifier.height(8.dp))

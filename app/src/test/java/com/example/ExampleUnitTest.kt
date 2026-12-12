@@ -155,6 +155,7 @@ class ExampleUnitTest {
         assertTrue(nimbleSketch.contains("MAP|"))
         assertTrue(nimbleSketch.contains("drawClippedLine"))
         assertTrue(nimbleSketch.contains("drawPortraitStreetMarquee"))
+        assertTrue(nimbleSketch.contains("GFXcanvas16 streetCanvas"))
         assertTrue(nimbleSketch.contains("COL_SIDEROAD"))
         assertTrue(nimbleSketch.contains("renderTftPortrait()"))
         assertTrue(nimbleSketch.contains("renderTftLandscape()"))
@@ -168,6 +169,31 @@ class ExampleUnitTest {
         )
         assertTrue(bleDeviceSketch.contains("BLEDevice::init(\"NDH_NAVI_C3\")"))
         assertTrue(bleDeviceSketch.contains("ArduinoJson.h"))
+    }
+
+    @Test
+    fun osmMiniMapProjector_detectsOffRouteAndGuidesBackToMissedJunction() {
+        val route = OsmMiniMapProjector.buildDefaultDemoRoute()
+        val onRoutePoint = route.polyline[8]
+        // Shift ~130 meters east of the route polyline (> 45m off-route threshold)
+        val offRoutePos = com.example.model.GeoPoint(
+            lat = onRoutePoint.lat,
+            lon = onRoutePoint.lon + 0.0012
+        )
+
+        val state = OsmMiniMapProjector.computeNavigationState(
+            route = route,
+            vehiclePos = offRoutePos,
+            gpsBearingDeg = 0f,
+            speedKmh = 25,
+            isSimulation = false
+        )
+        assertTrue(state.isNavigating)
+        assertTrue(state.isOffRoute)
+        assertNotNull(state.miniMapRejoinPoint)
+        assertTrue(state.streetName.contains("Quay lại tuyến"))
+        assertEquals("512 KB", com.example.osm.OfflineRouteStore.formatStorageSize(512L * 1024L))
+        assertEquals("1.5 MB", com.example.osm.OfflineRouteStore.formatStorageSize(1_572_864L))
     }
 
     @Test
