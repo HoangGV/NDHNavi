@@ -9,11 +9,16 @@ enum class FirmwareTemplateMode(val label: String) {
 }
 
 /**
- * Generates Arduino firmware for ESP32-C3 SuperMini + 1.8" SPI TFT ST7735S
- * supporting BOTH orientations dynamically over BLE Nordic UART Service (NUS):
- *  - Portrait 128x160 (setRotation(0), default): OSM Mini-Map with clipped viewport,
- *    non-route intersection side roads, and large marquee-scrolling street name
- *  - Landscape 160x128 (setRotation(1)): Google Maps turn-by-turn HUD (ROT|1)
+ * Generates production-ready Arduino firmware for ESP32-C3 SuperMini + 1.8" SPI TFT ST7735S:
+ * - Safe non-strapping GPIO mapping for ESP32-C3 SuperMini (avoids GPIO 2/8/9 boot strapping pins)
+ * - Thread-safe BLE RX queue with portMUX spinlock (prevents SPI crash from BLE callback task)
+ * - Auto-compatible with BOTH NimBLE-Arduino 1.x & 2.x (via __has_include(<NimBLEConnInfo.h>))
+ *   and ESP32 Arduino Core 2.x & 3.x (BLEDevice with MTU 247)
+ * - Dynamic orientation over BLE Nordic UART Service (NUS):
+ *     ROT|0 -> Portrait 128x160 (default): OSM Mini-Map + side roads + GFXcanvas16 LED marquee
+ *     ROT|1 -> Landscape 160x128: Google Maps turn-by-turn HUD
+ * - Full maneuver vector icons (Straight, Left/Right, Slight, Sharp, U-turn, Roundabout, Arrive)
+ * - Zero 1Hz flicker in Portrait mode (clock tick only redraws when clock is visible)
  */
 object Esp32FirmwareGenerator {
 
@@ -25,7 +30,14 @@ object Esp32FirmwareGenerator {
         val useNimBle = mode == FirmwareTemplateMode.ST7735_NIMBLE
 
         val bleIncludes = if (useNimBle) {
-            "#include <NimBLEDevice.h>"
+            """
+#include <NimBLEDevice.h>
+#if __has_include(<NimBLEConnInfo.h>)
+  #define NDH_NIMBLE_V2 1
+#else
+  #define NDH_NIMBLE_V2 0
+#endif
+            """.trimIndent()
         } else {
             """
 #include <BLEDevice.h>
@@ -40,7 +52,7 @@ object Esp32FirmwareGenerator {
         val navParseBody = if (isJson) {
             """
 void parseNavData(const String& raw) {
-  StaticJsonDocument<512> doc;
+  JsonDocument doc;
   if (deserializeJson(doc, raw)) return;
   navActive   = (doc["nav"] | 0) == 1;
   maneuver    = String((const char*)(doc["m"] | "IDLE"));
@@ -84,34 +96,41 @@ void parseNavData(const String& raw) {
         val bleCallbacksAndInit = if (useNimBle) {
             """
 class ServerCallbacks : public NimBLEServerCallbacks {
+#if NDH_NIMBLE_V2
+  void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
+    bleConnected = true;
+    bleStateDirty = true;
+  }
+  void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
+    bleConnected = false;
+    bleDisconnectedFlag = true;
+    NimBLEDevice::startAdvertising();
+  }
+#else
   void onConnect(NimBLEServer* pServer) {
     bleConnected = true;
-    needRedraw = true;
+    bleStateDirty = true;
   }
   void onDisconnect(NimBLEServer* pServer) {
     bleConnected = false;
-    navActive = false;
-    mapPtCount = 0;
-    sideRoadCount = 0;
-    needRedraw = true;
+    bleDisconnectedFlag = true;
     NimBLEDevice::startAdvertising();
   }
+#endif
 };
 
 class RxCallbacks : public NimBLECharacteristicCallbacks {
+#if NDH_NIMBLE_V2
+  void onWrite(NimBLECharacteristic* pChar, NimBLEConnInfo& connInfo) override {
+    std::string val = pChar->getValue();
+    if (!val.empty()) enqueueRxBytes(val.c_str(), val.length());
+  }
+#else
   void onWrite(NimBLECharacteristic* pChar) {
     std::string val = pChar->getValue();
-    if (val.empty()) return;
-    rxBuffer += String(val.c_str());
-    int nl = rxBuffer.indexOf('\n');
-    while (nl != -1) {
-      String line = rxBuffer.substring(0, nl);
-      line.trim();
-      rxBuffer = rxBuffer.substring(nl + 1);
-      if (line.length() > 0) handleIncomingLine(line);
-      nl = rxBuffer.indexOf('\n');
-    }
+    if (!val.empty()) enqueueRxBytes(val.c_str(), val.length());
   }
+#endif
 };
 
 void initBle() {
@@ -129,7 +148,11 @@ void initBle() {
   pService->start();
   NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
   pAdv->addServiceUUID(SERVICE_UUID);
+#if NDH_NIMBLE_V2
+  pAdv->enableScanResponse(true);
+#else
   pAdv->setScanResponse(true);
+#endif
   pAdv->start();
 }
             """.trimIndent()
@@ -138,14 +161,11 @@ void initBle() {
 class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) {
     bleConnected = true;
-    needRedraw = true;
+    bleStateDirty = true;
   }
   void onDisconnect(BLEServer* pServer) {
     bleConnected = false;
-    navActive = false;
-    mapPtCount = 0;
-    sideRoadCount = 0;
-    needRedraw = true;
+    bleDisconnectedFlag = true;
     BLEDevice::startAdvertising();
   }
 };
@@ -153,20 +173,13 @@ class ServerCallbacks : public BLEServerCallbacks {
 class RxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* pChar) {
     String chunk = pChar->getValue().c_str();
-    rxBuffer += chunk;
-    int nl = rxBuffer.indexOf('\n');
-    while (nl != -1) {
-      String line = rxBuffer.substring(0, nl);
-      line.trim();
-      rxBuffer = rxBuffer.substring(nl + 1);
-      if (line.length() > 0) handleIncomingLine(line);
-      nl = rxBuffer.indexOf('\n');
-    }
+    if (chunk.length() > 0) enqueueRxBytes(chunk.c_str(), chunk.length());
   }
 };
 
 void initBle() {
   BLEDevice::init("NDH_NAVI_C3");
+  BLEDevice::setMTU(247);
   BLEServer* pServer = BLEDevice::createServer();
   pServer->setCallbacks(new ServerCallbacks());
   BLEService* pService = pServer->createService(SERVICE_UUID);
@@ -184,6 +197,7 @@ void initBle() {
   BLEAdvertising* pAdv = BLEDevice::getAdvertising();
   pAdv->addServiceUUID(SERVICE_UUID);
   pAdv->setScanResponse(true);
+  pAdv->setMinPreferred(0x06);
   BLEDevice::startAdvertising();
 }
             """.trimIndent()
@@ -192,12 +206,25 @@ void initBle() {
         return """
 /*
  * NDH Navi — ESP32-C3 SuperMini + TFT 1.8" SPI ST7735S (16-bit RGB 65K)
- * Che do mac dinh (ROT|0): Doc 128x160 — Ban do OSM Mini-Map + nhanh re phu + ten duong lon cuon ngang
- * Che do Google Maps (ROT|1): Ngang 160x128 — Thong bao re tu Google Maps
- * Thu vien: Adafruit GFX Library, Adafruit ST7735 and ST7789 Library, ${if (useNimBle) "NimBLE-Arduino" else "ESP32 BLE Arduino"}${if (isJson) ", ArduinoJson" else ""}
- * Noi day SPI ESP32-C3 SuperMini -> TFT 1.8" ST7735S:
- *   VCC -> 3.3V | GND -> GND | SCL(SCK) -> GPIO 4 | SDA(MOSI) -> GPIO 6
- *   CS  -> GPIO 7 | DC(A0) -> GPIO 2 | RES(RST) -> GPIO 3 | LED(BL) -> 3.3V
+ * Che do mac dinh (ROT|0): Doc 128x160 — Ban do OSM Mini-Map + nhanh re phu + ten duong lon cuon LED
+ * Che do Google Maps (ROT|1): Ngang 160x128 — Thong bao chi duong tu Google Maps
+ *
+ * Thu vien can cai trong Arduino IDE:
+ *   1. Adafruit GFX Library
+ *   2. Adafruit ST7735 and ST7789 Library
+ *   3. ${if (useNimBle) "NimBLE-Arduino (tuong thich ca v1.x va v2.x)" else "ESP32 BLE Arduino (co san trong goi Board esp32)"}${if (isJson) "\n *   4. ArduinoJson (v7+)" else ""}
+ *
+ * So do noi day SPI an toan cho ESP32-C3 SuperMini -> TFT 1.8" ST7735S
+ * (tranh cac chan strapping GPIO 2, GPIO 8, GPIO 9 de mach boot on dinh 100%):
+ *   VCC      -> 3.3V
+ *   GND      -> GND
+ *   SCL(SCK) -> GPIO 4  (SPI2 SCK mac dinh)
+ *   SDA(MOSI)-> GPIO 6  (SPI2 MOSI mac dinh)
+ *   CS       -> GPIO 7  (SPI2 SS mac dinh)
+ *   DC (A0)  -> GPIO 1  (GPIO an toan, khong phai chan strapping)
+ *   RES(RST) -> GPIO 3  (GPIO an toan)
+ *   LED(BL)  -> 3.3V    (hoac GPIO 10 neu muon dieu chinh do sang PWM)
+ *   (Neu dung khe the SD tren man hinh: MISO -> GPIO 5, SD_CS -> GPIO 10)
  */
 #include <SPI.h>
 #include <Adafruit_GFX.h>
@@ -207,7 +234,7 @@ $jsonInclude
 #define TFT_SCK  4
 #define TFT_MOSI 6
 #define TFT_CS   7
-#define TFT_DC   2
+#define TFT_DC   1
 #define TFT_RST  3
 
 #define SERVICE_UUID "${settings.serviceUuid}"
@@ -218,8 +245,9 @@ $jsonInclude
 #define COL_BG       0x0862 // #080C15
 #define COL_PANEL    0x10C5 // #121A2C
 #define COL_DIVIDER  0x2189 // #25324E
-#define COL_SIDEROAD 0x63AD // #64748B (non-route intersection branches)
+#define COL_SIDEROAD 0x63AD // #64748B (nhanh duong khong re)
 #define COL_COBALT   0x435C // #4168E1
+#define COL_OFFROUTE 0xB2A0 // #B45309 (canh bao lech tuyen)
 #define COL_CYAN     0x3DFB // #38BDF8
 #define COL_GREEN    0x262B // #22C55E
 #define COL_AMBER    0xFDE4 // #FBBF24
@@ -227,12 +255,18 @@ $jsonInclude
 #define COL_MUTED    0x8D18 // #8FA1C4
 
 Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_RST);
-GFXcanvas16 streetCanvas(90, 18); // Zero-flicker clipped LED marquee zone beside turn arrow
+GFXcanvas16 streetCanvas(90, 18); // Vung dem cuon LED muot, khong bao gio lap mui ten
 
+// Thread-safe BLE RX buffer (xu ly hoan toan trong loop() de tranh xung dot SPI)
+portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
+String pendingRxData = "";
 String rxBuffer = "";
-bool bleConnected = false;
+volatile bool bleConnected = false;
+volatile bool bleStateDirty = false;
+volatile bool bleDisconnectedFlag = false;
+
 bool navActive = false;
-bool isPortraitMode = true; // Default: Portrait 128x160 (OSM Mini-Map)
+bool isPortraitMode = true; // Mac dinh: Doc 128x160 (OSM Mini-Map)
 bool needRedraw = true;
 
 String maneuver = "IDLE";
@@ -247,11 +281,11 @@ int progressPct = 0;
 int speedKmh = 0;
 int rbExit = 0;
 
-// Marquee state for large street name scrolling
+// Trang thai cuon LED cho ten duong co lon
 int marqueeOffsetPx = 0;
 unsigned long lastMarqueeMillis = 0;
 
-// Vector Mini-Map buffer (pixel coordinates for 128x86 mini-map viewport)
+// Bo dem Mini-Map vector (toa do pixel cho khung 128x86)
 #define MAX_MAP_PTS 20
 #define MAX_SIDE_ROADS 8
 int mapX[MAX_MAP_PTS];
@@ -266,6 +300,17 @@ int mapScaleM = 250;
 int clkHour = 0, clkMin = 0, clkSec = 0;
 bool hasClockSync = false;
 unsigned long lastClockMillis = 0;
+
+void enqueueRxBytes(const char* data, size_t len) {
+  portENTER_CRITICAL(&rxMux);
+  if (pendingRxData.length() + len > 1024) {
+    pendingRxData = "";
+  }
+  for (size_t i = 0; i < len; i++) {
+    pendingRxData += data[i];
+  }
+  portEXIT_CRITICAL(&rxMux);
+}
 
 String getField(const String& data, char sep, int index) {
   int found = 0;
@@ -314,7 +359,7 @@ bool tickLocalClock() {
   return true;
 }
 
-// Cohen-Sutherland line clipping so mini-map roads NEVER overflow onto top/bottom banners
+// Cat doan thang Cohen-Sutherland de net ve mini-map KHONG BAO GIO tran len banner tren/duoi
 int computeOutCode(int x, int y, int xmin, int ymin, int xmax, int ymax) {
   int code = 0;
   if (x < xmin) code |= 1;
@@ -327,7 +372,7 @@ int computeOutCode(int x, int y, int xmin, int ymin, int xmax, int ymax) {
 void drawClippedLine(int x0, int y0, int x1, int y1, int xmin, int ymin, int xmax, int ymax, uint16_t col) {
   int out0 = computeOutCode(x0, y0, xmin, ymin, xmax, ymax);
   int out1 = computeOutCode(x1, y1, xmin, ymin, xmax, ymax);
-  while (true) {
+  for (int iter = 0; iter < 12; iter++) {
     if (!(out0 | out1)) {
       tft.drawLine(x0, y0, x1, y1, col);
       return;
@@ -336,15 +381,19 @@ void drawClippedLine(int x0, int y0, int x1, int y1, int xmin, int ymin, int xma
     int out = out0 ? out0 : out1;
     int x = 0, y = 0;
     if (out & 8) {
+      if (y1 == y0) return;
       x = x0 + (int)((long)(x1 - x0) * (ymax - y0) / (y1 - y0));
       y = ymax;
     } else if (out & 4) {
+      if (y1 == y0) return;
       x = x0 + (int)((long)(x1 - x0) * (ymin - y0) / (y1 - y0));
       y = ymin;
     } else if (out & 2) {
+      if (x1 == x0) return;
       y = y0 + (int)((long)(y1 - y0) * (xmax - x0) / (x1 - x0));
       x = xmax;
     } else {
+      if (x1 == x0) return;
       y = y0 + (int)((long)(y1 - y0) * (xmin - x0) / (x1 - x0));
       x = xmin;
     }
@@ -437,12 +486,52 @@ void handleIncomingLine(const String& line) {
   parseNavData(line);
 }
 
+void processPendingBleData() {
+  if (bleDisconnectedFlag) {
+    bleDisconnectedFlag = false;
+    navActive = false;
+    mapPtCount = 0;
+    sideRoadCount = 0;
+    needRedraw = true;
+  }
+  if (bleStateDirty) {
+    bleStateDirty = false;
+    needRedraw = true;
+  }
+
+  String chunk = "";
+  portENTER_CRITICAL(&rxMux);
+  if (pendingRxData.length() > 0) {
+    chunk = pendingRxData;
+    pendingRxData = "";
+  }
+  portEXIT_CRITICAL(&rxMux);
+
+  if (chunk.length() == 0) return;
+  if (rxBuffer.length() + chunk.length() > 1024) rxBuffer = "";
+  rxBuffer += chunk;
+
+  int nl = rxBuffer.indexOf('\n');
+  while (nl != -1) {
+    String line = rxBuffer.substring(0, nl);
+    line.trim();
+    rxBuffer = rxBuffer.substring(nl + 1);
+    if (line.length() > 0) handleIncomingLine(line);
+    nl = rxBuffer.indexOf('\n');
+  }
+}
+
 $bleCallbacksAndInit
 
 uint16_t arrowColorFor(const String& m) {
   if (m == "AR") return COL_GREEN;
   if (m == "HL" || m == "HR" || m == "UL" || m == "UR") return COL_AMBER;
   return COL_CYAN;
+}
+
+uint16_t portraitBannerColor() {
+  if (streetName.startsWith("Quay lai")) return COL_OFFROUTE;
+  return COL_COBALT;
 }
 
 void drawNavArrow(int ox, int oy, int sz, const String& m, int exitNum, uint16_t col) {
@@ -459,6 +548,40 @@ void drawNavArrow(int ox, int oy, int sz, const String& m, int exitNum, uint16_t
     tft.fillRect(sx(12), sy(16), sw(8), sw(28), col);
     tft.fillRect(sx(12), sy(16), sw(20), sw(8), col);
     tft.fillTriangle(sx(44), sy(20), sx(30), sy(8), sx(30), sy(32), col);
+  } else if (m == "SL") {
+    tft.fillRect(sx(26), sy(24), sw(7), sw(20), col);
+    for (int d = -2; d <= 2; d++) {
+      tft.drawLine(sx(29) + d, sy(26), sx(14) + d, sy(11), col);
+    }
+    tft.fillTriangle(sx(8), sy(6), sx(24), sy(8), sx(10), sy(22), col);
+  } else if (m == "SR") {
+    tft.fillRect(sx(15), sy(24), sw(7), sw(20), col);
+    for (int d = -2; d <= 2; d++) {
+      tft.drawLine(sx(19) + d, sy(26), sx(34) + d, sy(11), col);
+    }
+    tft.fillTriangle(sx(40), sy(6), sx(24), sy(8), sx(38), sy(22), col);
+  } else if (m == "HL") {
+    tft.fillRect(sx(30), sy(12), sw(7), sw(32), col);
+    for (int d = -2; d <= 2; d++) {
+      tft.drawLine(sx(32) + d, sy(14), sx(14) + d, sy(32), col);
+    }
+    tft.fillTriangle(sx(6), sy(38), sx(22), sy(36), sx(10), sy(24), col);
+  } else if (m == "HR") {
+    tft.fillRect(sx(11), sy(12), sw(7), sw(32), col);
+    for (int d = -2; d <= 2; d++) {
+      tft.drawLine(sx(15) + d, sy(14), sx(33) + d, sy(32), col);
+    }
+    tft.fillTriangle(sx(42), sy(38), sx(26), sy(36), sx(38), sy(24), col);
+  } else if (m == "UL") {
+    tft.fillRect(sx(30), sy(12), sw(7), sw(32), col);
+    tft.fillRect(sx(14), sy(8), sw(23), sw(7), col);
+    tft.fillRect(sx(12), sy(12), sw(7), sw(18), col);
+    tft.fillTriangle(sx(15), sy(40), sx(6), sy(28), sx(24), sy(28), col);
+  } else if (m == "UR") {
+    tft.fillRect(sx(11), sy(12), sw(7), sw(32), col);
+    tft.fillRect(sx(11), sy(8), sw(23), sw(7), col);
+    tft.fillRect(sx(29), sy(12), sw(7), sw(18), col);
+    tft.fillTriangle(sx(33), sy(40), sx(24), sy(28), sx(42), sy(28), col);
   } else if (m == "RB") {
     tft.drawCircle(sx(24), sy(24), sw(12), col);
     tft.fillRect(sx(21), sy(36), sw(6), sw(10), col);
@@ -480,12 +603,12 @@ void drawNavArrow(int ox, int oy, int sz, const String& m, int exitNum, uint16_t
 }
 
 void drawPortraitStreetMarquee() {
-  // Large 12x16px bold LED-signboard text strictly clipped inside x=36..126, y=22..40 (never overlaps left arrow!)
-  streetCanvas.fillScreen(COL_COBALT);
+  // Chu ten duong co lon (12x16px) cuon LED vo han trong vung cat rieng x=36..126, y=22..40
+  streetCanvas.fillScreen(portraitBannerColor());
   streetCanvas.setTextWrap(false);
   streetCanvas.setTextSize(2);
   streetCanvas.setTextColor(COL_WHITE);
-  int textWidth = streetName.length() * 12;
+  int textWidth = (int)streetName.length() * 12;
   if (textWidth <= 88) {
     streetCanvas.setCursor(0, 1);
     streetCanvas.print(streetName);
@@ -501,7 +624,7 @@ void drawPortraitStreetMarquee() {
 }
 
 void renderTftPortrait() {
-  // 128x160 Portrait — OSM Heading-Up Mini-Map Mode (Default)
+  // 128x160 Doc — Che do OSM Mini-Map (Mac dinh)
   tft.fillScreen(COL_BG);
   tft.setTextWrap(false);
 
@@ -519,8 +642,8 @@ void renderTftPortrait() {
     return;
   }
 
-  // 1. Top Turn Banner (0..46): Fixed left arrow | Right zone: compact distance above + LARGER LED marquee street below
-  tft.fillRect(0, 0, 128, 46, COL_COBALT);
+  // 1. Banner tren (0..46): Mui ten ben trai | Ben phai: khoang cach nho o tren + ten duong LON cuon LED o duoi
+  tft.fillRect(0, 0, 128, 46, portraitBannerColor());
   drawNavArrow(4, 9, 28, maneuver, rbExit, COL_WHITE);
   tft.setTextSize(1);
   tft.setTextColor(COL_WHITE);
@@ -528,7 +651,7 @@ void renderTftPortrait() {
   tft.print(nextDist.substring(0, 12));
   drawPortraitStreetMarquee();
 
-  // 2. Center Clipped Mini-Map Viewport (y=46..131, h=86)
+  // 2. Khung Mini-Map duoc cat gon trong y=46..131 (cao 86px)
   const int mapY0 = 46;
   const int mapH = 86;
   const int mapYMax = mapY0 + mapH - 1;
@@ -539,7 +662,7 @@ void renderTftPortrait() {
     tft.drawFastHLine(0, gy, 128, COL_PANEL);
   }
 
-  // Draw non-route side roads FIRST (slate gray, strictly clipped inside mini-map)
+  // Ve cac nhanh duong phu (khong re) truoc bang mau xam da
   for (int i = 0; i < sideRoadCount; i++) {
     int x0 = sideX0[i];
     int y0 = mapY0 + sideY0[i];
@@ -549,7 +672,7 @@ void renderTftPortrait() {
     drawClippedLine(x0 + 1, y0, x1 + 1, y1, 0, mapY0, 127, mapYMax, COL_SIDEROAD);
   }
 
-  // Draw active route polyline ON TOP (strictly clipped inside y=46..131!)
+  // Ve tuyen duong chinh dan duong de len tren (cat gon tuyet doi trong y=46..131)
   for (int i = 0; i < mapPtCount - 1; i++) {
     int x0 = mapX[i];
     int y0 = mapY0 + mapY[i];
@@ -560,17 +683,18 @@ void renderTftPortrait() {
     drawClippedLine(x0, y0 + 1, x1, y1 + 1, 0, mapY0, 127, mapYMax, COL_COBALT);
   }
 
-  // Upcoming turn highlight dot (only if inside mini-map bounds)
+  // Cham vang danh dau diem re sap toi
   if (turnX >= 3 && turnX <= 124 && turnY >= 3 && turnY <= mapH - 4) {
     tft.fillCircle(turnX, mapY0 + turnY, 3, COL_AMBER);
   }
 
-  // Vehicle chevron fixed at (64, mapY0 + 62) pointing UP
+  // Mui ten vi tri xe co dinh tai (64, mapY0 + 62) huong len tren
   int vx = 64;
   int vy = mapY0 + 62;
-  tft.fillTriangle(vx, vy - 7, vx + 6, vy + 5, vx - 6, vy + 5, COL_WHITE);
+  tft.fillTriangle(vx, vy - 8, vx + 7, vy + 6, vx - 7, vy + 6, COL_BG);
+  tft.fillTriangle(vx, vy - 6, vx + 5, vy + 5, vx - 5, vy + 5, COL_WHITE);
 
-  // Subtle ETA & scale in top corners of mini-map
+  // Thong so ETA & ti le khung mini-map
   tft.setTextSize(1);
   tft.setTextColor(COL_WHITE);
   tft.setCursor(4, mapY0 + 3);
@@ -579,7 +703,7 @@ void renderTftPortrait() {
   tft.setCursor(96, mapY0 + 3);
   tft.print(String(mapScaleM) + "m");
 
-  // 3. Bottom Telemetry Strip (y=132..160)
+  // 3. Thanh thong so duoi cung (y=132..160)
   tft.fillRect(0, 132, 128, 28, COL_PANEL);
   tft.drawFastHLine(0, 132, 128, COL_DIVIDER);
   tft.drawFastVLine(42, 136, 20, COL_DIVIDER);
@@ -600,7 +724,7 @@ void renderTftPortrait() {
 }
 
 void renderTftLandscape() {
-  // 160x128 Landscape — Google Maps Notification Mode
+  // 160x128 Ngang — Che do doc thong bao Google Maps
   tft.fillScreen(COL_BG);
   tft.setTextWrap(false);
 
@@ -662,6 +786,14 @@ void renderTftLandscape() {
   tft.print(remTime.substring(0, 7));
 }
 
+void updateLandscapeClockOnly() {
+  tft.fillRect(4, 3, 60, 12, COL_COBALT);
+  tft.setTextSize(1);
+  tft.setTextColor(COL_WHITE);
+  tft.setCursor(6, 5);
+  tft.print(clockStr);
+}
+
 void renderDisplay() {
   if (isPortraitMode) {
     renderTftPortrait();
@@ -673,16 +805,24 @@ void renderDisplay() {
 void setup() {
   Serial.begin(115200);
   SPI.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
+  // Neu man hinh bi lech mau (do <-> xanh), doi INITR_BLACKTAB thanh INITR_GREENTAB hoac INITR_REDTAB
   tft.initR(INITR_BLACKTAB);
-  tft.setRotation(0); // Default Portrait 128x160 (OSM Mini-Map)
+  tft.setRotation(0); // Mac dinh doc 128x160 (OSM Mini-Map)
   renderDisplay();
   initBle();
 }
 
 void loop() {
+  processPendingBleData();
+
   if (tickLocalClock()) {
-    needRedraw = true;
+    if (!navActive) {
+      needRedraw = true;
+    } else if (!isPortraitMode) {
+      updateLandscapeClockOnly(); // Khong ve lai ca man hinh, tranh chop nhay
+    }
   }
+
   if (needRedraw) {
     needRedraw = false;
     renderDisplay();
@@ -694,7 +834,7 @@ void loop() {
       drawPortraitStreetMarquee();
     }
   }
-  delay(20);
+  delay(15);
 }
         """.trimIndent()
     }

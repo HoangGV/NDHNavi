@@ -1,8 +1,0 @@
-{
-  "name": "NAVI-GKT",
-  "description": "Nhận thông báo dẫn đường Google Maps và truyền dữ liệu chỉ đường qua Bluetooth BLE tới ESP32-C3 hiển thị trên màn hình OLED 0.96 inch.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}

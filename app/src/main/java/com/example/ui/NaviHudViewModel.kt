@@ -43,6 +43,7 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
     val lastTxPayload: StateFlow<String> = bleManager.lastTxPayload
     val lastTxTimestamp: StateFlow<Long> = bleManager.lastTxTimestamp
     val isSimulating: StateFlow<Boolean> = repo.isSimulating
+    val isSimulationPaused: StateFlow<Boolean> = repo.isSimulationPaused
     val currentClock: StateFlow<String> = repo.currentClock
     val logs: StateFlow<List<TransmissionLogEntry>> = repo.logs
 
@@ -226,6 +227,18 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleSimulation() {
         if (isSimulating.value) repo.stopSimulation() else repo.startSimulation()
+    }
+
+    fun toggleSimulationPause() {
+        repo.toggleSimulationPause()
+    }
+
+    fun stepSimulationBackward10m() {
+        repo.stepSimulationByMeters(-10.0)
+    }
+
+    fun stepSimulationForward10m() {
+        repo.stepSimulationByMeters(10.0)
     }
 
     fun stepSimulationNext() {

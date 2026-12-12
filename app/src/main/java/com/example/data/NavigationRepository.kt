@@ -59,6 +59,9 @@ class NavigationRepository(private val appContext: Context) {
     private val _isSimulating = MutableStateFlow(false)
     val isSimulating: StateFlow<Boolean> = _isSimulating.asStateFlow()
 
+    private val _isSimulationPaused = MutableStateFlow(false)
+    val isSimulationPaused: StateFlow<Boolean> = _isSimulationPaused.asStateFlow()
+
     private val _currentClock = MutableStateFlow(OledPacketEncoder.formatCurrentClock())
     val currentClock: StateFlow<String> = _currentClock.asStateFlow()
 
@@ -99,6 +102,7 @@ class NavigationRepository(private val appContext: Context) {
 
     private var simulationJob: Job? = null
     private var simulationStepIndex = 0
+    private var simulationDistanceMeters = 0.0
     private var heartbeatJob: Job? = null
     private var clockJob: Job? = null
     private var rerouteJob: Job? = null
@@ -650,49 +654,108 @@ class NavigationRepository(private val appContext: Context) {
     // --- Demo Simulation (supports BOTH OSM Mini-Map Portrait & Google Maps Landscape!) ---
 
     fun startSimulation() {
-        if (_isSimulating.value) return
+        if (_isSimulating.value) {
+            _isSimulationPaused.value = false
+            return
+        }
         _isSimulating.value = true
+        _isSimulationPaused.value = false
         simulationStepIndex = 0
+        simulationDistanceMeters = 0.0
         simulationJob?.cancel()
 
         if (_settings.value.isOsmMiniMapDefault) {
             val demoRoute = _activeOsmRoute.value ?: _previewRoute.value ?: OsmMiniMapProjector.buildDefaultDemoRoute()
             _activeOsmRoute.value = demoRoute
             if (_previewRoute.value == null) _previewRoute.value = demoRoute
+            val totalM = OsmMiniMapProjector.totalPolylineMeters(demoRoute.polyline).coerceAtLeast(10.0)
             simulationJob = scope.launch {
-                val totalPts = demoRoute.polyline.size
                 while (_isSimulating.value && _settings.value.isOsmMiniMapDefault) {
-                    val idx = simulationStepIndex.coerceIn(0, totalPts - 1)
-                    val spd = OsmMiniMapProjector.interpolateSpeedDemo(idx, totalPts)
-                    val state = OsmMiniMapProjector.computeNavigationState(
-                        route = demoRoute,
-                        vehiclePos = demoRoute.polyline[idx],
-                        speedKmh = spd,
-                        forcedPolylineIndex = idx,
-                        isSimulation = true
-                    )
-                    _navigationState.value = state
-                    transmitCurrentState(force = true)
-                    delay(1200L)
-                    simulationStepIndex = (simulationStepIndex + 1) % totalPts
+                    if (_isSimulationPaused.value) {
+                        delay(150L)
+                        continue
+                    }
+                    emitOsmSimulationAtDistance(demoRoute, simulationDistanceMeters, totalM)
+                    delay(1000L)
+                    if (!_isSimulationPaused.value) {
+                        val nextDist = simulationDistanceMeters + 12.0
+                        simulationDistanceMeters = if (nextDist > totalM) 0.0 else nextDist
+                    }
                 }
             }
         } else {
             simulationJob = scope.launch {
                 while (_isSimulating.value && !_settings.value.isOsmMiniMapDefault) {
+                    if (_isSimulationPaused.value) {
+                        delay(150L)
+                        continue
+                    }
                     val step = demoGoogleMapsSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
                     _navigationState.value = step
                     transmitCurrentState(force = true)
                     delay(4000L)
-                    simulationStepIndex = (simulationStepIndex + 1) % demoGoogleMapsSteps.size
+                    if (!_isSimulationPaused.value) {
+                        simulationStepIndex = (simulationStepIndex + 1) % demoGoogleMapsSteps.size
+                    }
                 }
             }
+        }
+    }
+
+    private fun emitOsmSimulationAtDistance(route: OsmRoute, distanceMeters: Double, totalMeters: Double) {
+        val clamped = distanceMeters.coerceIn(0.0, totalMeters)
+        val (pos, _) = OsmMiniMapProjector.interpolateAlongPolyline(route.polyline, clamped)
+        val progressSteps = ((clamped / totalMeters.coerceAtLeast(1.0)) * 100.0).toInt().coerceIn(0, 100)
+        val spd = OsmMiniMapProjector.interpolateSpeedDemo(progressSteps, 100)
+        val state = OsmMiniMapProjector.computeNavigationState(
+            route = route,
+            vehiclePos = pos,
+            speedKmh = spd,
+            forcedDistanceMeters = clamped,
+            isSimulation = true
+        )
+        _navigationState.value = state
+        transmitCurrentState(force = true)
+    }
+
+    fun toggleSimulationPause() {
+        if (!_isSimulating.value) {
+            startSimulation()
+            return
+        }
+        _isSimulationPaused.value = !_isSimulationPaused.value
+    }
+
+    fun stepSimulationByMeters(deltaMeters: Double) {
+        if (_settings.value.isOsmMiniMapDefault) {
+            val demoRoute = _activeOsmRoute.value ?: _previewRoute.value ?: OsmMiniMapProjector.buildDefaultDemoRoute()
+            _activeOsmRoute.value = demoRoute
+            if (_previewRoute.value == null) _previewRoute.value = demoRoute
+            val totalM = OsmMiniMapProjector.totalPolylineMeters(demoRoute.polyline).coerceAtLeast(10.0)
+            if (!_isSimulating.value) {
+                startSimulation()
+            }
+            _isSimulationPaused.value = true
+            simulationDistanceMeters = (simulationDistanceMeters + deltaMeters).coerceIn(0.0, totalM)
+            emitOsmSimulationAtDistance(demoRoute, simulationDistanceMeters, totalM)
+        } else {
+            if (!_isSimulating.value) {
+                startSimulation()
+            }
+            _isSimulationPaused.value = true
+            val dir = if (deltaMeters >= 0.0) 1 else -1
+            simulationStepIndex = (simulationStepIndex + dir + demoGoogleMapsSteps.size) % demoGoogleMapsSteps.size
+            val step = demoGoogleMapsSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
+            _navigationState.value = step
+            transmitCurrentState(force = true)
         }
     }
 
     fun stopSimulation() {
         if (!_isSimulating.value) return
         _isSimulating.value = false
+        _isSimulationPaused.value = false
+        simulationDistanceMeters = 0.0
         simulationJob?.cancel()
         simulationJob = null
         val isOsm = _settings.value.isOsmMiniMapDefault
@@ -710,41 +773,7 @@ class NavigationRepository(private val appContext: Context) {
     }
 
     fun stepSimulationNext() {
-        if (_settings.value.isOsmMiniMapDefault) {
-            val demoRoute = _activeOsmRoute.value ?: _previewRoute.value ?: OsmMiniMapProjector.buildDefaultDemoRoute()
-            _activeOsmRoute.value = demoRoute
-            if (_previewRoute.value == null) _previewRoute.value = demoRoute
-            val totalPts = demoRoute.polyline.size
-            val jump = (totalPts / 6).coerceAtLeast(1)
-            if (!_isSimulating.value) {
-                _isSimulating.value = true
-                simulationStepIndex = 0
-            } else {
-                simulationStepIndex = (simulationStepIndex + jump) % totalPts
-            }
-            simulationJob?.cancel()
-            val idx = simulationStepIndex.coerceIn(0, totalPts - 1)
-            val state = OsmMiniMapProjector.computeNavigationState(
-                route = demoRoute,
-                vehiclePos = demoRoute.polyline[idx],
-                speedKmh = OsmMiniMapProjector.interpolateSpeedDemo(idx, totalPts),
-                forcedPolylineIndex = idx,
-                isSimulation = true
-            )
-            _navigationState.value = state
-            transmitCurrentState(force = true)
-        } else {
-            if (!_isSimulating.value) {
-                _isSimulating.value = true
-                simulationStepIndex = 0
-            } else {
-                simulationStepIndex = (simulationStepIndex + 1) % demoGoogleMapsSteps.size
-            }
-            simulationJob?.cancel()
-            val step = demoGoogleMapsSteps[simulationStepIndex].copy(updatedAtMillis = System.currentTimeMillis())
-            _navigationState.value = step
-            transmitCurrentState(force = true)
-        }
+        stepSimulationByMeters(10.0)
     }
 
     fun resetTraveledDistance() {

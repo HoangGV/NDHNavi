@@ -156,6 +156,10 @@ class ExampleUnitTest {
         assertTrue(nimbleSketch.contains("drawClippedLine"))
         assertTrue(nimbleSketch.contains("drawPortraitStreetMarquee"))
         assertTrue(nimbleSketch.contains("GFXcanvas16 streetCanvas"))
+        assertTrue(nimbleSketch.contains("#define TFT_DC   1"))
+        assertTrue(nimbleSketch.contains("portMUX_TYPE rxMux"))
+        assertTrue(nimbleSketch.contains("NDH_NIMBLE_V2"))
+        assertTrue(nimbleSketch.contains("updateLandscapeClockOnly()"))
         assertTrue(nimbleSketch.contains("COL_SIDEROAD"))
         assertTrue(nimbleSketch.contains("renderTftPortrait()"))
         assertTrue(nimbleSketch.contains("renderTftLandscape()"))
@@ -168,7 +172,32 @@ class ExampleUnitTest {
             FirmwareTemplateMode.ST7735_BLEDEVICE
         )
         assertTrue(bleDeviceSketch.contains("BLEDevice::init(\"NDH_NAVI_C3\")"))
+        assertTrue(bleDeviceSketch.contains("BLEDevice::setMTU(247)"))
         assertTrue(bleDeviceSketch.contains("ArduinoJson.h"))
+    }
+
+    @Test
+    fun osmMiniMapProjector_exact10mSimulationStepping() {
+        val route = OsmMiniMapProjector.buildDefaultDemoRoute()
+        val at100 = OsmMiniMapProjector.computeNavigationState(
+            route = route,
+            vehiclePos = route.origin,
+            forcedDistanceMeters = 100.0,
+            speedKmh = 30,
+            isSimulation = true
+        )
+        val at110 = OsmMiniMapProjector.computeNavigationState(
+            route = route,
+            vehiclePos = route.origin,
+            forcedDistanceMeters = 110.0,
+            speedKmh = 30,
+            isSimulation = true
+        )
+        assertEquals(100, at100.traveledDistanceMeters)
+        assertEquals(110, at110.traveledDistanceMeters)
+        assertEquals(10, at100.remainingDistanceMeters!! - at110.remainingDistanceMeters!!)
+        val movedM = OsmMiniMapProjector.distanceMeters(at100.vehiclePosition!!, at110.vehiclePosition!!)
+        assertTrue("Expected ~10m step, got $movedM", movedM in 9.0..11.0)
     }
 
     @Test

@@ -80,10 +80,45 @@ object OsmMiniMapProjector {
         return bestIdx
     }
 
+    fun totalPolylineMeters(polyline: List<GeoPoint>): Double {
+        if (polyline.size < 2) return 0.0
+        var total = 0.0
+        for (i in 0 until polyline.lastIndex) {
+            total += distanceMeters(polyline[i], polyline[i + 1])
+        }
+        return total
+    }
+
     /**
-     * Projects the vehicle at [vehiclePos] (or exact [forcedPolylineIndex] for simulation)
-     * onto [route] and produces a complete NavigationState including the heading-up mini-map
-     * and non-route side roads at upcoming/nearby intersections.
+     * Returns the exact interpolated [GeoPoint] and segment start index at [targetMeters]
+     * along [polyline], enabling precise ±10m manual simulation stepping on any road segment.
+     */
+    fun interpolateAlongPolyline(polyline: List<GeoPoint>, targetMeters: Double): Pair<GeoPoint, Int> {
+        if (polyline.isEmpty()) return GeoPoint(0.0, 0.0) to 0
+        if (polyline.size == 1 || targetMeters <= 0.0) return polyline.first() to 0
+
+        var accum = 0.0
+        for (i in 0 until polyline.lastIndex) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val segLen = distanceMeters(a, b)
+            if (accum + segLen >= targetMeters && segLen > 0.001) {
+                val frac = ((targetMeters - accum) / segLen).coerceIn(0.0, 1.0)
+                val interp = GeoPoint(
+                    lat = a.lat + (b.lat - a.lat) * frac,
+                    lon = a.lon + (b.lon - a.lon) * frac
+                )
+                return interp to i
+            }
+            accum += segLen
+        }
+        return polyline.last() to polyline.lastIndex
+    }
+
+    /**
+     * Projects the vehicle at [vehiclePos] (or exact [forcedPolylineIndex] / [forcedDistanceMeters]
+     * for simulation) onto [route] and produces a complete NavigationState including the heading-up
+     * mini-map and non-route side roads at upcoming/nearby intersections.
      */
     fun computeNavigationState(
         route: OsmRoute,
@@ -91,21 +126,40 @@ object OsmMiniMapProjector {
         gpsBearingDeg: Float? = null,
         speedKmh: Int? = null,
         forcedPolylineIndex: Int? = null,
+        forcedDistanceMeters: Double? = null,
         isSimulation: Boolean = false,
         nowMillis: Long = System.currentTimeMillis()
     ): NavigationState {
         val poly = route.polyline
         if (poly.size < 2) return NavigationState(isNavigating = false, isOsmMode = true)
 
-        val idx = (forcedPolylineIndex ?: findNearestPolylineIndex(poly, vehiclePos))
-            .coerceIn(0, poly.lastIndex)
-        val snappedPos = poly[idx]
-        val distFromRouteM = if (forcedPolylineIndex != null) 0.0 else distanceMeters(vehiclePos, snappedPos)
-        val isOffRoute = !isSimulation && forcedPolylineIndex == null && distFromRouteM > OFF_ROUTE_THRESHOLD_METERS
+        val totalRouteM = totalPolylineMeters(poly).coerceAtLeast(1.0)
+        val clampedForcedDist = forcedDistanceMeters?.coerceIn(0.0, totalRouteM)
+
+        val idx: Int
+        val snappedPos: GeoPoint
+        if (clampedForcedDist != null) {
+            val (interpPos, segIdx) = interpolateAlongPolyline(poly, clampedForcedDist)
+            snappedPos = interpPos
+            idx = segIdx.coerceIn(0, poly.lastIndex)
+        } else {
+            idx = (forcedPolylineIndex ?: findNearestPolylineIndex(poly, vehiclePos))
+                .coerceIn(0, poly.lastIndex)
+            snappedPos = poly[idx]
+        }
+
+        val distFromRouteM = if (forcedPolylineIndex != null || clampedForcedDist != null) {
+            0.0
+        } else {
+            distanceMeters(vehiclePos, snappedPos)
+        }
+        val isOffRoute = !isSimulation && forcedPolylineIndex == null && clampedForcedDist == null &&
+            distFromRouteM > OFF_ROUTE_THRESHOLD_METERS
         val anchorPos = if (isOffRoute) vehiclePos else snappedPos
 
         // Heading: use GPS bearing when moving briskly, otherwise local polyline tangent
         val tangentBearing = when {
+            clampedForcedDist != null && idx < poly.lastIndex -> bearingDegrees(poly[idx], poly[idx + 1])
             idx < poly.lastIndex -> bearingDegrees(poly[idx], poly[(idx + 2).coerceAtMost(poly.lastIndex)])
             idx > 0 -> bearingDegrees(poly[idx - 1], poly[idx])
             else -> 0f
@@ -119,13 +173,22 @@ object OsmMiniMapProjector {
         }
 
         // Cumulative distance traveled & remaining along polyline
-        var traveledM = 0.0
-        for (i in 0 until idx) {
-            traveledM += distanceMeters(poly[i], poly[i + 1])
-        }
-        var remainingM = 0.0
-        for (i in idx until poly.lastIndex) {
-            remainingM += distanceMeters(poly[i], poly[i + 1])
+        val traveledM: Double
+        val remainingM: Double
+        if (clampedForcedDist != null) {
+            traveledM = clampedForcedDist
+            remainingM = (totalRouteM - clampedForcedDist).coerceAtLeast(0.0)
+        } else {
+            var t = 0.0
+            for (i in 0 until idx) {
+                t += distanceMeters(poly[i], poly[i + 1])
+            }
+            var r = 0.0
+            for (i in idx until poly.lastIndex) {
+                r += distanceMeters(poly[i], poly[i + 1])
+            }
+            traveledM = t
+            remainingM = r
         }
 
         val totalM = (traveledM + remainingM).coerceAtLeast(1.0)
@@ -144,11 +207,18 @@ object OsmMiniMapProjector {
                 polylineIndex = poly.lastIndex
             )
 
-        // Distance along polyline from idx to nextStep.polylineIndex
+        // Distance along polyline from exact snappedPos to nextStep.polylineIndex
         var distToTurnM = 0.0
         val stepEnd = nextStep.polylineIndex.coerceIn(idx, poly.lastIndex)
-        for (i in idx until stepEnd) {
-            distToTurnM += distanceMeters(poly[i], poly[i + 1])
+        if (clampedForcedDist != null && stepEnd > idx) {
+            distToTurnM += distanceMeters(snappedPos, poly[idx + 1])
+            for (i in (idx + 1) until stepEnd) {
+                distToTurnM += distanceMeters(poly[i], poly[i + 1])
+            }
+        } else {
+            for (i in idx until stepEnd) {
+                distToTurnM += distanceMeters(poly[i], poly[i + 1])
+            }
         }
         val nextTurnMeters = if (isOffRoute) {
             distFromRouteM.roundToInt().coerceAtLeast(1)

@@ -105,6 +105,7 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
     val bleState by viewModel.connectionState.collectAsStateWithLifecycle()
     val discoveredDevices by viewModel.discoveredDevices.collectAsStateWithLifecycle()
     val isSimulating by viewModel.isSimulating.collectAsStateWithLifecycle()
+    val isSimulationPaused by viewModel.isSimulationPaused.collectAsStateWithLifecycle()
     val currentClock by viewModel.currentClock.collectAsStateWithLifecycle()
     val hasNotificationAccess by viewModel.hasNotificationAccess.collectAsStateWithLifecycle()
     val isListenerActive by viewModel.isListenerActive.collectAsStateWithLifecycle()
@@ -339,6 +340,7 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                         settings = settings,
                                         currentClock = currentClock,
                                         isSimulating = isSimulating,
+                                        isSimulationPaused = isSimulationPaused,
                                         hasNotificationAccess = hasNotificationAccess,
                                         searchResults = searchResults,
                                         isSearchingPlaces = isSearchingPlaces,
@@ -359,7 +361,10 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                         },
                                         onStopOsmNavigation = { viewModel.stopOsmNavigation() },
                                         onClearDestination = { viewModel.clearSelectedDestination() },
-                                        onToggleSimulation = { viewModel.toggleSimulation() },
+                                        onStartSimulation = { viewModel.setSimulationEnabled(true) },
+                                        onToggleSimulationPause = { viewModel.toggleSimulationPause() },
+                                        onStepSimulationBackward = { viewModel.stepSimulationBackward10m() },
+                                        onStepSimulationForward = { viewModel.stepSimulationForward10m() },
                                         onRefreshGoogleMaps = { viewModel.pullActiveGoogleMapsNotification() }
                                     )
                                 }

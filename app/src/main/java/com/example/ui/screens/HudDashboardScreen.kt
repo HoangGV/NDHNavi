@@ -24,10 +24,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.NearMe
@@ -39,9 +42,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -87,6 +92,7 @@ fun HudDashboardScreen(
     settings: HudSettings,
     currentClock: String,
     isSimulating: Boolean,
+    isSimulationPaused: Boolean,
     hasNotificationAccess: Boolean,
     searchResults: List<PlaceSearchResult>,
     isSearchingPlaces: Boolean,
@@ -102,7 +108,10 @@ fun HudDashboardScreen(
     onStartOsmNavigation: () -> Unit,
     onStopOsmNavigation: () -> Unit,
     onClearDestination: () -> Unit,
-    onToggleSimulation: () -> Unit,
+    onStartSimulation: () -> Unit,
+    onToggleSimulationPause: () -> Unit,
+    onStepSimulationBackward: () -> Unit,
+    onStepSimulationForward: () -> Unit,
     onRefreshGoogleMaps: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -359,13 +368,15 @@ fun HudDashboardScreen(
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val isActivelyGuiding = activeOsmRoute != null && navigationState.isNavigating
                                     if (!isActivelyGuiding) {
                                         Button(
                                             onClick = onStartOsmNavigation,
                                             shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
                                             modifier = Modifier
                                                 .weight(1.25f)
                                                 .height(48.dp)
@@ -377,7 +388,11 @@ fun HudDashboardScreen(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text(strings.btnStartNavigation, maxLines = 1)
+                                            Text(
+                                                text = strings.btnStartNavigation,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     } else {
                                         OutlinedButton(
@@ -386,8 +401,9 @@ fun HudDashboardScreen(
                                                 contentColor = MaterialTheme.colorScheme.error
                                             ),
                                             shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
                                             modifier = Modifier
-                                                .weight(1.1f)
+                                                .weight(1f)
                                                 .height(48.dp)
                                                 .testTag("osm_stop_navigation_button")
                                         ) {
@@ -396,29 +412,96 @@ fun HudDashboardScreen(
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(strings.btnStopNavigation, maxLines = 1)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = if (isSimulating) strings.btnStopCompact else strings.btnStopNavigation,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
 
-                                    FilledTonalButton(
-                                        onClick = onToggleSimulation,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("osm_simulate_route_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isSimulating) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (isSimulating) strings.btnStopSimulate else strings.btnSimulateRoute,
-                                            maxLines = 1
-                                        )
+                                    if (!isSimulating) {
+                                        FilledTonalButton(
+                                            onClick = onStartSimulation,
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("osm_simulate_route_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = strings.btnSimulateRoute,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    } else {
+                                        // (1) Pause / Resume at exact current position
+                                        FilledTonalIconButton(
+                                            onClick = onToggleSimulationPause,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = if (isSimulationPaused) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                },
+                                                contentColor = if (isSimulationPaused) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("osm_sim_pause_resume_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSimulationPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                                contentDescription = if (isSimulationPaused) strings.btnSimResume else strings.btnSimPause,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+
+                                        // (2) Previous (-10m) — icon only, active when paused
+                                        FilledTonalIconButton(
+                                            onClick = onStepSimulationBackward,
+                                            enabled = isSimulationPaused,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("osm_sim_prev_10m_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.SkipPrevious,
+                                                contentDescription = strings.btnSimPrev10m,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+
+                                        // (3) Next (+10m) — icon only, active when paused
+                                        FilledTonalIconButton(
+                                            onClick = onStepSimulationForward,
+                                            enabled = isSimulationPaused,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("osm_sim_next_10m_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.SkipNext,
+                                                contentDescription = strings.btnSimNext10m,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
                             } else {
