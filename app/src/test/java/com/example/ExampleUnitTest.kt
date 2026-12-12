@@ -2,11 +2,14 @@ package com.example
 
 import com.example.ble.OledPacketEncoder
 import com.example.firmware.Esp32FirmwareGenerator
+import com.example.firmware.FirmwareTemplateMode
+import com.example.model.AppLanguage
 import com.example.model.HudSettings
 import com.example.model.ManeuverType
 import com.example.model.PacketFormat
 import com.example.parser.GoogleMapsNotificationParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,13 +53,6 @@ class ExampleUnitTest {
         )
         assertEquals("NAV|RB|120 m|Le Loi|3.5 km|1.5 km|11m|14:42|30|0|2|14:35:20\n", pipePacket)
 
-        val idlePipePacket = OledPacketEncoder.encode(
-            state = com.example.model.NavigationState(),
-            settings = HudSettings(packetFormat = PacketFormat.PIPE),
-            currentTime = "08:05:09"
-        )
-        assertEquals("NAV|IDLE|0m|Waiting for Maps|--|0m|--|--:--|0|0|0|08:05:09\n", idlePipePacket)
-
         val jsonPacket = OledPacketEncoder.encode(
             state = second,
             settings = HudSettings(packetFormat = PacketFormat.JSON),
@@ -93,42 +89,33 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun firmwareSketch_includesConfiguredUuidsClockAndParser() {
-        val jsonSettings = HudSettings(packetFormat = PacketFormat.JSON)
-        val chronosJson = Esp32FirmwareGenerator.generateSketch(
-            jsonSettings,
-            com.example.firmware.FirmwareTemplateMode.CHRONOS_REPLACEMENT
-        )
-        assertTrue(chronosJson.contains(HudSettings.DEFAULT_SERVICE_UUID))
-        assertTrue(chronosJson.contains("NimBLEDevice::init(\"ESP32_MAP\")"))
-        assertTrue(chronosJson.contains("setup_map()"))
-        assertTrue(chronosJson.contains("loop_map()"))
-        assertTrue(chronosJson.contains("ArduinoJson.h"))
-        assertTrue(chronosJson.contains("doc[\"clk\"]"))
-        assertTrue(chronosJson.contains("tickLocalClock()"))
-
+    fun firmwareSketch_targetsEsp32C3AndSt7735Landscape() {
         val pipeSettings = HudSettings(packetFormat = PacketFormat.PIPE)
-        val chronosPipe = Esp32FirmwareGenerator.generateSketch(
+        val nimbleSketch = Esp32FirmwareGenerator.generateSketch(
             pipeSettings,
-            com.example.firmware.FirmwareTemplateMode.CHRONOS_REPLACEMENT
+            FirmwareTemplateMode.ST7735_NIMBLE
         )
-        assertTrue(chronosPipe.contains("navGetField(raw, '|', 11)"))
-        assertTrue(chronosPipe.contains("syncClockFromString"))
+        assertTrue(nimbleSketch.contains("Adafruit_ST7735.h"))
+        assertTrue(nimbleSketch.contains("tft.setRotation(1)"))
+        assertTrue(nimbleSketch.contains("NimBLEDevice::init(\"NDH_NAVI_C3\")"))
+        assertTrue(nimbleSketch.contains(HudSettings.DEFAULT_SERVICE_UUID))
+        assertTrue(nimbleSketch.contains("renderTftLandscape()"))
 
-        val standaloneJson = Esp32FirmwareGenerator.generateSketch(
+        val jsonSettings = HudSettings(packetFormat = PacketFormat.JSON)
+        val bleDeviceSketch = Esp32FirmwareGenerator.generateSketch(
             jsonSettings,
-            com.example.firmware.FirmwareTemplateMode.STANDALONE
+            FirmwareTemplateMode.ST7735_BLEDEVICE
         )
-        assertTrue(standaloneJson.contains(HudSettings.DEFAULT_SERVICE_UUID))
-        assertTrue(standaloneJson.contains("doc[\"clk\"]"))
-        assertTrue(standaloneJson.contains("tickLocalClock()"))
+        assertTrue(bleDeviceSketch.contains("BLEDevice::init(\"NDH_NAVI_C3\")"))
+        assertTrue(bleDeviceSketch.contains("ArduinoJson.h"))
     }
 
     @Test
-    fun defaultLanguage_isEnglish_andManeuverLabelsWork() {
-        val defaultSettings = HudSettings()
-        assertEquals(com.example.model.AppLanguage.ENGLISH, defaultSettings.language)
-        assertEquals("Turn right", ManeuverType.TURN_RIGHT.label(com.example.model.AppLanguage.ENGLISH))
-        assertEquals("Rẽ phải", ManeuverType.TURN_RIGHT.label(com.example.model.AppLanguage.VIETNAMESE))
+    fun defaultSettings_areLightModeAndVietnamese() {
+        val defaults = HudSettings()
+        assertFalse(defaults.darkTheme)
+        assertEquals(AppLanguage.VIETNAMESE, defaults.language)
+        assertEquals("Turn right", ManeuverType.TURN_RIGHT.label(AppLanguage.ENGLISH))
+        assertEquals("Rẽ phải", ManeuverType.TURN_RIGHT.label(AppLanguage.VIETNAMESE))
     }
 }

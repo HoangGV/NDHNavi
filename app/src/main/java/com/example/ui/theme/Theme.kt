@@ -1,92 +1,103 @@
 package com.example.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.app.Activity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-
-private val DarkColorScheme = darkColorScheme(
-    primary = OledCyan,
-    onPrimary = Color(0xFF00232B),
-    primaryContainer = OledCyanContainer,
-    onPrimaryContainer = Color(0xFF9BF0FF),
-    secondary = SignalEmerald,
-    onSecondary = Color(0xFF002914),
-    secondaryContainer = SignalEmeraldContainer,
-    onSecondaryContainer = Color(0xFF8CFFBC),
-    tertiary = AlertAmber,
-    onTertiary = Color(0xFF2B1C00),
-    tertiaryContainer = AlertAmberContainer,
-    onTertiaryContainer = Color(0xFFFFE09E),
-    error = ErrorCrimson,
-    onError = Color(0xFF3A0004),
-    errorContainer = ErrorCrimsonContainer,
-    onErrorContainer = Color(0xFFFFB4B4),
-    background = CockpitBgDark,
-    onBackground = TextPrimaryDark,
-    surface = CockpitSurfaceDark,
-    onSurface = TextPrimaryDark,
-    surfaceVariant = CockpitSurfaceElevated,
-    onSurfaceVariant = TextSecondaryDark,
-    surfaceContainerLow = CockpitSurfaceDark,
-    surfaceContainer = CockpitSurfaceElevated,
-    surfaceContainerHigh = CockpitSurfaceHighest,
-    outline = OutlineDark,
-    outlineVariant = Color(0xFF1A2639)
-)
+import androidx.core.view.WindowCompat
 
 private val LightColorScheme = lightColorScheme(
-    primary = DaylightPrimary,
+    primary = RoyalCobalt,
     onPrimary = Color.White,
-    primaryContainer = DaylightPrimaryContainer,
-    onPrimaryContainer = Color(0xFF001F28),
-    secondary = DaylightSecondary,
+    primaryContainer = RoyalCobaltContainerLight,
+    onPrimaryContainer = RoyalCobaltOnContainerLight,
+    secondary = StatusEmeraldLight,
     onSecondary = Color.White,
-    secondaryContainer = DaylightSecondaryContainer,
-    onSecondaryContainer = Color(0xFF002110),
-    tertiary = Color(0xFF9A5B00),
+    secondaryContainer = StatusEmeraldContainerLight,
+    onSecondaryContainer = Color(0xFF063D25),
+    tertiary = StatusAmberLight,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFDDB5),
-    onTertiaryContainer = Color(0xFF311B00),
-    background = DaylightBg,
-    onBackground = DaylightTextPrimary,
-    surface = DaylightSurface,
-    onSurface = DaylightTextPrimary,
-    surfaceVariant = DaylightSurfaceVariant,
-    onSurfaceVariant = DaylightTextSecondary,
-    outline = DaylightOutline
+    tertiaryContainer = StatusAmberContainerLight,
+    onTertiaryContainer = Color(0xFF532803),
+    error = StatusErrorLight,
+    onError = Color.White,
+    errorContainer = StatusErrorContainerLight,
+    onErrorContainer = Color(0xFF7F1D1D),
+    background = EditorialPaperLight,
+    onBackground = EditorialInkLight,
+    surface = EditorialSurfaceLight,
+    onSurface = EditorialInkLight,
+    surfaceVariant = EditorialSurfaceSubtleLight,
+    onSurfaceVariant = EditorialMutedInkLight,
+    surfaceContainerLow = EditorialSurfaceLight,
+    surfaceContainer = EditorialSurfaceSubtleLight,
+    surfaceContainerHigh = Color(0xFFE6EAF3),
+    outline = EditorialHairlineStrongLight,
+    outlineVariant = EditorialHairlineLight
+)
+
+private val DarkColorScheme = darkColorScheme(
+    primary = RoyalCobaltDark,
+    onPrimary = Color(0xFF0A1640),
+    primaryContainer = RoyalCobaltContainerDark,
+    onPrimaryContainer = RoyalCobaltOnContainerDark,
+    secondary = StatusEmeraldDark,
+    onSecondary = Color(0xFF032917),
+    secondaryContainer = StatusEmeraldContainerDark,
+    onSecondaryContainer = Color(0xFFA7F3D0),
+    tertiary = StatusAmberDark,
+    onTertiary = Color(0xFF2E1E02),
+    tertiaryContainer = StatusAmberContainerDark,
+    onTertiaryContainer = Color(0xFFFDE68A),
+    error = StatusErrorDark,
+    onError = Color(0xFF3E0A0D),
+    errorContainer = StatusErrorContainerDark,
+    onErrorContainer = Color(0xFFFECACA),
+    background = EditorialPaperDark,
+    onBackground = EditorialInkDark,
+    surface = EditorialSurfaceDark,
+    onSurface = EditorialInkDark,
+    surfaceVariant = EditorialSurfaceSubtleDark,
+    onSurfaceVariant = EditorialMutedInkDark,
+    surfaceContainerLow = EditorialSurfaceDark,
+    surfaceContainer = EditorialSurfaceSubtleDark,
+    surfaceContainerHigh = Color(0xFF252D42),
+    outline = EditorialHairlineStrongDark,
+    outlineVariant = EditorialHairlineDark
 )
 
 val NaviHudShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
 fun NaviHudTheme(
-    darkTheme: Boolean = true, // Default cockpit dark theme, optional system/light
-    dynamicColor: Boolean = false,
+    darkTheme: Boolean = false, // Light-mode by default per user spec
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
     }
 
     MaterialTheme(

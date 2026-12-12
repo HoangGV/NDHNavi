@@ -10,12 +10,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.HudSettings
-import com.example.model.OledPreviewTheme
 import com.example.model.PacketFormat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "navihud_settings")
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "ndh_navi_settings")
 
 class SettingsRepository(private val context: Context) {
 
@@ -30,7 +29,6 @@ class SettingsRepository(private val context: Context) {
         val TX_CHAR_UUID = stringPreferencesKey("tx_char_uuid")
         val LAST_DEVICE_ADDRESS = stringPreferencesKey("last_device_address")
         val LAST_DEVICE_NAME = stringPreferencesKey("last_device_name")
-        val OLED_PREVIEW_THEME = stringPreferencesKey("oled_preview_theme")
         val GPS_TELEMETRY_ENABLED = booleanPreferencesKey("gps_telemetry_enabled")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
     }
@@ -39,23 +37,20 @@ class SettingsRepository(private val context: Context) {
         HudSettings(
             language = prefs[Keys.APP_LANGUAGE]
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
-                ?: AppLanguage.ENGLISH,
+                ?: AppLanguage.VIETNAMESE,
             packetFormat = prefs[Keys.PACKET_FORMAT]
                 ?.let { runCatching { PacketFormat.valueOf(it) }.getOrNull() }
                 ?: PacketFormat.PIPE,
             stripVietnameseDiacritics = prefs[Keys.STRIP_DIACRITICS] ?: true,
             autoReconnect = prefs[Keys.AUTO_RECONNECT] ?: true,
-            heartbeatSeconds = prefs[Keys.HEARTBEAT_SECONDS] ?: 3,
+            heartbeatSeconds = prefs[Keys.HEARTBEAT_SECONDS] ?: 2,
             serviceUuid = prefs[Keys.SERVICE_UUID] ?: HudSettings.DEFAULT_SERVICE_UUID,
             rxCharacteristicUuid = prefs[Keys.RX_CHAR_UUID] ?: HudSettings.DEFAULT_RX_CHAR_UUID,
             txCharacteristicUuid = prefs[Keys.TX_CHAR_UUID] ?: HudSettings.DEFAULT_TX_CHAR_UUID,
             lastDeviceAddress = prefs[Keys.LAST_DEVICE_ADDRESS] ?: "",
             lastDeviceName = prefs[Keys.LAST_DEVICE_NAME] ?: "",
-            oledPreviewTheme = prefs[Keys.OLED_PREVIEW_THEME]
-                ?.let { runCatching { OledPreviewTheme.valueOf(it) }.getOrNull() }
-                ?: OledPreviewTheme.DUAL_YELLOW_CYAN,
             gpsTelemetryEnabled = prefs[Keys.GPS_TELEMETRY_ENABLED] ?: false,
-            darkTheme = prefs[Keys.DARK_THEME] ?: true
+            darkTheme = prefs[Keys.DARK_THEME] ?: false
         )
     }
 
@@ -100,10 +95,6 @@ class SettingsRepository(private val context: Context) {
             it[Keys.LAST_DEVICE_ADDRESS] = address
             it[Keys.LAST_DEVICE_NAME] = name
         }
-    }
-
-    suspend fun updateOledPreviewTheme(theme: OledPreviewTheme) {
-        context.settingsDataStore.edit { it[Keys.OLED_PREVIEW_THEME] = theme.name }
     }
 
     suspend fun updateGpsTelemetryEnabled(enabled: Boolean) {

@@ -35,8 +35,8 @@ class BleBridgeForegroundService : Service() {
         }
 
         val initialNotification = buildNotification(
-            title = "NaviHUD đang kết nối ESP32-C3",
-            body = "Đang đồng bộ chỉ đường Google Maps sang OLED"
+            title = "NDH Navi đang kết nối ESP32-C3",
+            body = "Đang đồng bộ chỉ đường Google Maps sang màn hình TFT 1.8\" ST7735S"
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -61,8 +61,8 @@ class BleBridgeForegroundService : Service() {
                 ble to nav
             }.collect { (ble, nav) ->
                 val title = when (ble) {
-                    is BleConnectionState.Connected -> "Đã kết nối ${ble.deviceName}"
-                    else -> "NaviHUD BLE"
+                    is BleConnectionState.Connected -> "NDH Navi • ${ble.deviceName}"
+                    else -> "NDH Navi BLE"
                 }
                 val body = if (nav.isNavigating) {
                     "${nav.maneuver.labelVi} (${nav.nextTurnDistance}) • ${nav.streetName}"

@@ -1,8 +1,8 @@
 package com.example.model
 
 enum class AppLanguage(val code: String, val shortLabel: String, val nativeLabel: String) {
-    ENGLISH("en", "EN", "English"),
-    VIETNAMESE("vi", "VI", "Tiếng Việt")
+    VIETNAMESE("vi", "VI", "Tiếng Việt"),
+    ENGLISH("en", "EN", "English")
 }
 
 enum class ManeuverType(val code: String, val labelVi: String, val labelEn: String) {
@@ -28,14 +28,8 @@ enum class ManeuverType(val code: String, val labelVi: String, val labelEn: Stri
 }
 
 enum class PacketFormat(val label: String, val description: String) {
-    PIPE("Pipe (NAV|...)", "Nhẹ, không cần thư viện JSON trên ESP32-C3"),
+    PIPE("Pipe (NAV|...)", "Nhẹ, tối ưu cho ESP32-C3 SuperMini"),
     JSON("JSON ({...})", "Dễ đọc, dùng ArduinoJson trên ESP32-C3")
-}
-
-enum class OledPreviewTheme(val label: String) {
-    DUAL_YELLOW_CYAN("OLED 2 màu (Vàng / Xanh)"),
-    MONO_CYAN("Đơn sắc Xanh Cyan"),
-    MONO_WHITE("Đơn sắc Trắng")
 }
 
 data class NavigationState(
@@ -64,19 +58,18 @@ data class NavigationState(
 )
 
 data class HudSettings(
-    val language: AppLanguage = AppLanguage.ENGLISH,
+    val language: AppLanguage = AppLanguage.VIETNAMESE,
     val packetFormat: PacketFormat = PacketFormat.PIPE,
     val stripVietnameseDiacritics: Boolean = true,
     val autoReconnect: Boolean = true,
-    val heartbeatSeconds: Int = 3,
+    val heartbeatSeconds: Int = 2,
     val serviceUuid: String = DEFAULT_SERVICE_UUID,
     val rxCharacteristicUuid: String = DEFAULT_RX_CHAR_UUID,
     val txCharacteristicUuid: String = DEFAULT_TX_CHAR_UUID,
     val lastDeviceAddress: String = "",
     val lastDeviceName: String = "",
-    val oledPreviewTheme: OledPreviewTheme = OledPreviewTheme.DUAL_YELLOW_CYAN,
     val gpsTelemetryEnabled: Boolean = false,
-    val darkTheme: Boolean = true
+    val darkTheme: Boolean = false
 ) {
     companion object {
         const val DEFAULT_SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"

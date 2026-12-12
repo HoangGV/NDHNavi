@@ -1,6 +1,6 @@
 {
-  "name": "NAVI-GKT",
-  "description": "Nhận thông báo dẫn đường Google Maps và truyền dữ liệu chỉ đường qua Bluetooth BLE tới ESP32-C3 hiển thị trên màn hình OLED 0.96 inch.",
+  "name": "NDH Navi",
+  "description": "Đọc thông báo dẫn đường Google Maps và truyền qua Bluetooth BLE tới ESP32-C3 SuperMini hiển thị ngang trên màn hình TFT 1.8 inch SPI ST7735S (160x128).",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

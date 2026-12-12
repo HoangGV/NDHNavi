@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,44 +11,64 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.model.AppLanguage
+import com.example.model.BleConnectionState
+import com.example.model.BleDeviceItem
 import com.example.model.HudSettings
-import com.example.model.OledPreviewTheme
-import com.example.ui.components.GocKyThuatChannelCard
+import com.example.ui.components.BleSettingsSection
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.JetBrainsMonoFamily
 
 @Composable
 fun SettingsScreen(
     settings: HudSettings,
+    bleState: BleConnectionState,
+    discoveredDevices: List<BleDeviceItem>,
+    isSimulating: Boolean,
     hasNotificationAccess: Boolean,
+    isListenerConnected: Boolean,
+    hasBlePermissions: Boolean,
+    isBluetoothEnabled: Boolean,
     hasLocationPermission: Boolean,
     onLanguageChange: (AppLanguage) -> Unit,
-    onOpenNotificationSettings: () -> Unit,
-    onToggleGpsTelemetry: (Boolean) -> Unit,
-    onAutoReconnectChange: (Boolean) -> Unit,
-    onOledPreviewThemeChange: (OledPreviewTheme) -> Unit,
     onDarkThemeChange: (Boolean) -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onStripDiacriticsChange: (Boolean) -> Unit,
+    onToggleGpsTelemetry: (Boolean) -> Unit,
+    onToggleDemoMode: (Boolean) -> Unit,
+    onStepSimulation: () -> Unit,
+    onResetTraveled: () -> Unit,
+    onRequestBlePermissions: () -> Unit,
+    onEnableBluetoothPrompt: () -> Unit,
+    onStartBleScan: () -> Unit,
+    onStopBleScan: () -> Unit,
+    onConnectBleDevice: (BleDeviceItem) -> Unit,
+    onReconnectLastBle: () -> Unit,
+    onDisconnectBle: () -> Unit,
+    onAutoReconnectChange: (Boolean) -> Unit,
+    onGetFirmwareSketch: () -> String,
+    onFirmwareCopied: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -60,206 +80,249 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .widthIn(max = 680.dp)
+                .testTag("settings_screen_list"),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Language Selector Card (English default / Vietnamese)
+            // 1. Connect Google Maps
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = strings.settingsLanguageTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = strings.settingsLanguageSubtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                SettingsSectionHeader(text = strings.settingsSectionMap)
+                Spacer(modifier = Modifier.height(8.dp))
+                EditorialSettingsCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.mapsNotifTitle,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = when {
+                                    hasNotificationAccess && isListenerConnected -> strings.mapsNotifActive
+                                    hasNotificationAccess -> strings.mapsNotifReady
+                                    else -> strings.mapsNotifOff
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (hasNotificationAccess) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        OutlinedButton(
+                            onClick = onOpenNotificationSettings,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("open_notification_listener_settings_button")
                         ) {
-                            AppLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = settings.language == lang,
-                                    onClick = { onLanguageChange(lang) },
-                                    label = {
-                                        Text(
-                                            text = lang.nativeLabel,
-                                            maxLines = 1
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("language_chip_${lang.code}")
-                                )
-                            }
+                            Text(if (hasNotificationAccess) strings.btnManage else strings.btnOpenSettings)
                         }
                     }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    SettingsSwitchRow(
+                        title = strings.stripDiacriticsTitle,
+                        subtitle = strings.stripDiacriticsSub,
+                        checked = settings.stripVietnameseDiacritics,
+                        onCheckedChange = onStripDiacriticsChange,
+                        testTag = "strip_diacritics_switch"
+                    )
                 }
             }
 
-            // 2. Navigation & GPS Speed
+            // 2. Bluetooth BLE (ESP32-C3 SuperMini)
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = strings.settingsNavGpsTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(strings.mapsNotifSettingTitle, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = if (hasNotificationAccess) strings.permGranted else strings.permNotGranted,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (hasNotificationAccess) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.tertiary
-                                    }
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            OutlinedButton(
-                                onClick = onOpenNotificationSettings,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("open_notification_listener_settings_button")
-                            ) {
-                                Text(if (hasNotificationAccess) strings.btnCheck else strings.btnOpenSettings)
-                            }
-                        }
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(vertical = 10.dp)
-                        )
-
-                        SwitchRow(
-                            title = strings.gpsSpeedTitle,
-                            subtitle = if (hasLocationPermission) {
-                                strings.gpsSpeedSubGranted
-                            } else {
-                                strings.gpsSpeedSubNeedPerm
-                            },
-                            checked = settings.gpsTelemetryEnabled,
-                            onCheckedChange = onToggleGpsTelemetry,
-                            testTag = "gps_telemetry_switch"
-                        )
-                    }
-                }
-            }
-
-            // 3. Display & Connection
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = strings.settingsDisplayConnTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        SwitchRow(
-                            title = strings.autoReconnectTitle,
-                            subtitle = strings.autoReconnectSub,
-                            checked = settings.autoReconnect,
-                            onCheckedChange = onAutoReconnectChange,
-                            testTag = "auto_reconnect_switch"
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        SwitchRow(
-                            title = strings.darkThemeTitle,
-                            subtitle = strings.darkThemeSub,
-                            checked = settings.darkTheme,
-                            onCheckedChange = onDarkThemeChange,
-                            testTag = "dark_theme_switch"
-                        )
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-
-                        Text(
-                            text = strings.oledColorThemeTitle,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        OledPreviewTheme.entries.forEach { theme ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOledPreviewThemeChange(theme) }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = settings.oledPreviewTheme == theme,
-                                    onClick = { onOledPreviewThemeChange(theme) }
-                                )
-                                Text(text = strings.oledThemeLabel(theme), style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 4. Góc Kỹ Thuật Brand & Channel Card
-            item {
-                GocKyThuatChannelCard()
-            }
-
-            // 5. App Version Footer
-            item {
-                Text(
-                    text = strings.appVersionLabel(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
-                    fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 12.dp)
-                        .testTag("app_version_footer")
+                SettingsSectionHeader(text = strings.settingsSectionBle)
+                Spacer(modifier = Modifier.height(8.dp))
+                BleSettingsSection(
+                    bleState = bleState,
+                    discoveredDevices = discoveredDevices,
+                    settings = settings,
+                    hasBlePermissions = hasBlePermissions,
+                    isBluetoothEnabled = isBluetoothEnabled,
+                    onRequestBlePermissions = onRequestBlePermissions,
+                    onEnableBluetoothPrompt = onEnableBluetoothPrompt,
+                    onStartScan = onStartBleScan,
+                    onStopScan = onStopBleScan,
+                    onConnectDevice = onConnectBleDevice,
+                    onReconnectLast = onReconnectLastBle,
+                    onDisconnect = onDisconnectBle,
+                    onAutoReconnectChange = onAutoReconnectChange,
+                    onGetFirmwareSketch = onGetFirmwareSketch,
+                    onFirmwareCopied = onFirmwareCopied
                 )
+            }
+
+            // 3. TFT Display Demo Mode
+            item {
+                SettingsSectionHeader(text = strings.settingsSectionDemo)
+                Spacer(modifier = Modifier.height(8.dp))
+                EditorialSettingsCard {
+                    SettingsSwitchRow(
+                        title = strings.demoModeTitle,
+                        subtitle = strings.demoModeSub,
+                        checked = isSimulating,
+                        onCheckedChange = onToggleDemoMode,
+                        testTag = "tft_demo_mode_switch"
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onStepSimulation,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("step_simulation_button")
+                        ) {
+                            Icon(Icons.Filled.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.btnNextManeuver, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = onResetTraveled,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reset_traveled_button")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.btnResetOdometer, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // 4. Speed Reading (GPS)
+            item {
+                SettingsSectionHeader(text = strings.settingsSectionSpeed)
+                Spacer(modifier = Modifier.height(8.dp))
+                EditorialSettingsCard {
+                    SettingsSwitchRow(
+                        title = strings.gpsSpeedTitle,
+                        subtitle = if (hasLocationPermission) {
+                            strings.gpsSpeedSubGranted
+                        } else {
+                            strings.gpsSpeedSubNeedPerm
+                        },
+                        checked = settings.gpsTelemetryEnabled,
+                        onCheckedChange = onToggleGpsTelemetry,
+                        testTag = "gps_telemetry_switch"
+                    )
+                }
+            }
+
+            // 5. Language & Appearance (Light default / Dark toggle)
+            item {
+                SettingsSectionHeader(text = strings.settingsSectionGeneral)
+                Spacer(modifier = Modifier.height(8.dp))
+                EditorialSettingsCard {
+                    Text(
+                        text = strings.languageTitle,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = settings.language == lang,
+                                onClick = { onLanguageChange(lang) },
+                                label = {
+                                    Text(
+                                        text = lang.nativeLabel,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("language_chip_${lang.code}")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    SettingsSwitchRow(
+                        title = strings.darkModeTitle,
+                        subtitle = strings.darkModeSub,
+                        checked = settings.darkTheme,
+                        onCheckedChange = onDarkThemeChange,
+                        testTag = "dark_theme_switch"
+                    )
+                }
+            }
+
+            // Clean empty bottom spacing (no footer)
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SwitchRow(
+private fun SettingsSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 2.dp)
+    )
+}
+
+@Composable
+private fun EditorialSettingsCard(
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(16.dp)
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,

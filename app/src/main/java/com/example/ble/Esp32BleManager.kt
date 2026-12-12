@@ -34,6 +34,11 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 
+/**
+ * Pure Bluetooth Low Energy (BLE GATT) manager tailored for ESP32-C3 SuperMini
+ * using Nordic UART Service (NUS) with MTU negotiation, write-queue watchdog,
+ * latest-frame coalescing, RSSI telemetry, and automatic reconnection.
+ */
 class Esp32BleManager(
     private val context: Context,
     private val onLog: (String, String) -> Unit
@@ -67,8 +72,12 @@ class Esp32BleManager(
     private var scanJob: Job? = null
     private var rssiJob: Job? = null
     private var reconnectJob: Job? = null
+    private var mtuFallbackJob: Job? = null
+    private var writeWatchdogJob: Job? = null
+    private var servicesDiscoveryStarted = false
     private var manualDisconnect = false
     private var lastTargetAddress: String? = null
+    private var lastTargetName: String = "ESP32-C3"
 
     private val writeQueue = ConcurrentLinkedQueue<ByteArray>()
     @Volatile
@@ -114,68 +123,79 @@ class Esp32BleManager(
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
-        @SuppressLint("MissingPermission")
-        override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val device = result.device ?: return
-            val address = device.address ?: return
-            val rawName = if (hasConnectPermission()) {
-                result.scanRecord?.deviceName ?: device.name
-            } else {
-                result.scanRecord?.deviceName
-            }
-            val displayName = rawName?.takeIf { it.isNotBlank() } ?: "Thiết bị BLE"
-            val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() }.orEmpty()
-            val targetUuid = activeSettings.serviceUuid.uppercase()
-            val likelyEsp = displayName.contains("ESP32", ignoreCase = true) ||
-                displayName.contains("MAP", ignoreCase = true) ||
-                displayName.contains("NAVI", ignoreCase = true) ||
-                displayName.contains("HUD", ignoreCase = true) ||
-                displayName.contains("OLED", ignoreCase = true) ||
-                displayName.contains("UART", ignoreCase = true) ||
-                serviceUuids.contains(targetUuid)
+    private fun handleScanResult(result: ScanResult) {
+        val device = result.device ?: return
+        val address = device.address ?: return
+        val rawName = if (hasConnectPermission()) {
+            @SuppressLint("MissingPermission")
+            val btName = runCatching { device.name }.getOrNull()
+            result.scanRecord?.deviceName ?: btName
+        } else {
+            result.scanRecord?.deviceName
+        }
+        val displayName = rawName?.takeIf { it.isNotBlank() } ?: "BLE Device"
+        val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() }.orEmpty()
+        val targetUuid = activeSettings.serviceUuid.uppercase()
+        val likelyEsp = displayName.contains("NDH", ignoreCase = true) ||
+            displayName.contains("ESP32", ignoreCase = true) ||
+            displayName.contains("NAVI", ignoreCase = true) ||
+            displayName.contains("TFT", ignoreCase = true) ||
+            displayName.contains("ST7735", ignoreCase = true) ||
+            displayName.contains("MAP", ignoreCase = true) ||
+            displayName.contains("HUD", ignoreCase = true) ||
+            displayName.contains("UART", ignoreCase = true) ||
+            serviceUuids.contains(targetUuid)
 
-            val item = BleDeviceItem(
-                name = displayName,
-                address = address,
-                rssi = result.rssi,
-                isLikelyEsp32 = likelyEsp,
-                lastSeenMillis = System.currentTimeMillis()
-            )
-            scanMap[address] = item
-            val sorted = scanMap.values.sortedWith(
-                compareByDescending<BleDeviceItem> { it.isLikelyEsp32 }
-                    .thenByDescending { it.rssi }
-            )
-            _discoveredDevices.value = sorted
-            if (_connectionState.value is BleConnectionState.Scanning) {
-                _connectionState.value = BleConnectionState.Scanning(sorted.size)
-            }
+        val item = BleDeviceItem(
+            name = displayName,
+            address = address,
+            rssi = result.rssi,
+            isLikelyEsp32 = likelyEsp,
+            lastSeenMillis = System.currentTimeMillis()
+        )
+        scanMap[address] = item
+        val sorted = scanMap.values.sortedWith(
+            compareByDescending<BleDeviceItem> { it.isLikelyEsp32 }
+                .thenByDescending { it.rssi }
+        )
+        _discoveredDevices.value = sorted
+        if (_connectionState.value is BleConnectionState.Scanning) {
+            _connectionState.value = BleConnectionState.Scanning(sorted.size)
+        }
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            handleScanResult(result)
+        }
+
+        override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            results.forEach { handleScanResult(it) }
         }
 
         override fun onScanFailed(errorCode: Int) {
-            onLog("BLE", "Quét BLE thất bại (mã lỗi $errorCode)")
-            _connectionState.value = BleConnectionState.Error("Không thể quét BLE (lỗi $errorCode)")
+            onLog("BLE", "BLE scan failed (code $errorCode)")
+            _connectionState.value = BleConnectionState.Error("BLE scan failed (code $errorCode)")
         }
     }
 
     @SuppressLint("MissingPermission")
     fun startScan(durationMillis: Long = 12_000L) {
         if (!isBluetoothSupported()) {
-            _connectionState.value = BleConnectionState.Error("Thiết bị không hỗ trợ Bluetooth BLE")
+            _connectionState.value = BleConnectionState.Error("Bluetooth BLE is not supported")
             return
         }
         if (!isBluetoothEnabled()) {
-            _connectionState.value = BleConnectionState.Error("Vui lòng bật Bluetooth trên điện thoại")
+            _connectionState.value = BleConnectionState.Error("Bluetooth is turned off")
             return
         }
         if (!hasScanPermission() || !hasConnectPermission()) {
-            _connectionState.value = BleConnectionState.Error("Chưa cấp quyền quét / kết nối Bluetooth")
+            _connectionState.value = BleConnectionState.Error("Missing Bluetooth BLE permissions")
             return
         }
         val scanner: BluetoothLeScanner? = bluetoothAdapter?.bluetoothLeScanner
         if (scanner == null) {
-            _connectionState.value = BleConnectionState.Error("Bluetooth LE Scanner chưa sẵn sàng")
+            _connectionState.value = BleConnectionState.Error("Bluetooth LE Scanner unavailable")
             return
         }
 
@@ -183,7 +203,7 @@ class Esp32BleManager(
         scanMap.clear()
         _discoveredDevices.value = emptyList()
         _connectionState.value = BleConnectionState.Scanning(0)
-        onLog("BLE", "Đang quét thiết bị ESP32-C3 BLE...")
+        onLog("BLE", "Scanning for ESP32-C3 BLE peripherals...")
 
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -196,7 +216,7 @@ class Esp32BleManager(
                 stopScan()
             }
         } catch (se: SecurityException) {
-            _connectionState.value = BleConnectionState.Error("Thiếu quyền Bluetooth: ${se.message}")
+            _connectionState.value = BleConnectionState.Error("Bluetooth permission error: ${se.message}")
         }
     }
 
@@ -214,35 +234,37 @@ class Esp32BleManager(
         }
         if (!keepState && _connectionState.value is BleConnectionState.Scanning) {
             _connectionState.value = BleConnectionState.Disconnected
-            onLog("BLE", "Đã dừng quét (${_discoveredDevices.value.size} thiết bị)")
+            onLog("BLE", "Scan finished (${_discoveredDevices.value.size} devices)")
         }
     }
 
     @SuppressLint("MissingPermission")
     fun connect(address: String, displayName: String = "ESP32-C3") {
         if (!isBluetoothEnabled()) {
-            _connectionState.value = BleConnectionState.Error("Bluetooth đang tắt")
+            _connectionState.value = BleConnectionState.Error("Bluetooth is turned off")
             return
         }
         if (!hasConnectPermission()) {
-            _connectionState.value = BleConnectionState.Error("Chưa có quyền kết nối Bluetooth")
+            _connectionState.value = BleConnectionState.Error("Missing Bluetooth connect permission")
             return
         }
         stopScanInternal(keepState = true)
         reconnectJob?.cancel()
         manualDisconnect = false
         lastTargetAddress = address
+        lastTargetName = displayName
 
         closeGattInternal()
         val device = runCatching { bluetoothAdapter?.getRemoteDevice(address) }.getOrNull()
         if (device == null) {
-            _connectionState.value = BleConnectionState.Error("Địa chỉ BLE không hợp lệ: $address")
+            _connectionState.value = BleConnectionState.Error("Invalid BLE address: $address")
             return
         }
 
         val resolvedName = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: displayName
+        lastTargetName = resolvedName
         _connectionState.value = BleConnectionState.Connecting(resolvedName, address)
-        onLog("BLE", "Đang kết nối tới $resolvedName ($address)...")
+        onLog("BLE", "Connecting BLE GATT to $resolvedName ($address)...")
 
         activeGatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
@@ -257,13 +279,18 @@ class Esp32BleManager(
         reconnectJob?.cancel()
         closeGattInternal()
         _connectionState.value = BleConnectionState.Disconnected
-        onLog("BLE", "Đã ngắt kết nối ESP32-C3")
+        onLog("BLE", "Disconnected from ESP32-C3")
     }
 
     @SuppressLint("MissingPermission")
     private fun closeGattInternal() {
         rssiJob?.cancel()
         rssiJob = null
+        mtuFallbackJob?.cancel()
+        mtuFallbackJob = null
+        writeWatchdogJob?.cancel()
+        writeWatchdogJob = null
+        servicesDiscoveryStarted = false
         rxCharacteristic = null
         writeQueue.clear()
         isWriting = false
@@ -277,27 +304,47 @@ class Esp32BleManager(
         activeGatt = null
     }
 
+    @SuppressLint("MissingPermission")
+    private fun triggerDiscoverServicesOnce(gatt: BluetoothGatt) {
+        if (servicesDiscoveryStarted) return
+        servicesDiscoveryStarted = true
+        mtuFallbackJob?.cancel()
+        mtuFallbackJob = null
+        gatt.discoverServices()
+    }
+
     private val gattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            val deviceName = runCatching { gatt.device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "ESP32-C3"
+            val deviceName = runCatching { gatt.device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: lastTargetName
             val address = gatt.device.address
             mainHandler.post {
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                    onLog("BLE", "Đã kết nối GATT, đang tìm dịch vụ UART...")
+                    onLog("BLE", "GATT connected, negotiating MTU 247...")
                     currentMtu = 23
-                    if (!gatt.requestMtu(247)) {
-                        gatt.discoverServices()
+                    servicesDiscoveryStarted = false
+                    val mtuRequested = runCatching { gatt.requestMtu(247) }.getOrDefault(false)
+                    if (!mtuRequested) {
+                        triggerDiscoverServicesOnce(gatt)
+                    } else {
+                        mtuFallbackJob?.cancel()
+                        mtuFallbackJob = scope.launch {
+                            delay(1500L)
+                            if (activeGatt == gatt && !servicesDiscoveryStarted) {
+                                onLog("BLE", "MTU timeout fallback -> discovering GATT services")
+                                triggerDiscoverServicesOnce(gatt)
+                            }
+                        }
                     }
                 } else {
                     closeGattInternal()
                     if (!manualDisconnect && activeSettings.autoReconnect && lastTargetAddress == address) {
                         _connectionState.value = BleConnectionState.Disconnected
-                        onLog("BLE", "Mất kết nối (status=$status), thử kết nối lại sau 4s...")
+                        onLog("BLE", "Link dropped (status=$status), auto-reconnecting in 3.5s...")
                         scheduleReconnect(address, deviceName)
                     } else {
                         _connectionState.value = if (status != BluetoothGatt.GATT_SUCCESS && !manualDisconnect) {
-                            BleConnectionState.Error("Ngắt kết nối BLE (mã $status)")
+                            BleConnectionState.Error("BLE disconnected (status $status)")
                         } else {
                             BleConnectionState.Disconnected
                         }
@@ -311,9 +358,9 @@ class Esp32BleManager(
             mainHandler.post {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     currentMtu = mtu
-                    onLog("BLE", "MTU thương lượng thành công: $mtu bytes")
+                    onLog("BLE", "MTU negotiated: $mtu bytes")
                 }
-                gatt.discoverServices()
+                triggerDiscoverServicesOnce(gatt)
             }
         }
 
@@ -321,7 +368,7 @@ class Esp32BleManager(
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             mainHandler.post {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    _connectionState.value = BleConnectionState.Error("Không đọc được dịch vụ GATT ($status)")
+                    _connectionState.value = BleConnectionState.Error("GATT discovery failed ($status)")
                     return@post
                 }
 
@@ -337,22 +384,24 @@ class Esp32BleManager(
                 }
 
                 if (foundChar == null) {
-                    onLog("BLE", "Không tìm thấy RX Characteristic (${activeSettings.rxCharacteristicUuid})")
+                    onLog("BLE", "BLE UART RX characteristic not found (${activeSettings.rxCharacteristicUuid})")
                     _connectionState.value = BleConnectionState.Error(
-                        "Không tìm thấy BLE UART Characteristic trên thiết bị"
+                        "BLE UART RX characteristic not found on device"
                     )
                     return@post
                 }
 
                 rxCharacteristic = foundChar
-                val name = runCatching { gatt.device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "ESP32-C3"
+                runCatching { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+
+                val name = runCatching { gatt.device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: lastTargetName
                 val addr = gatt.device.address
                 _connectionState.value = BleConnectionState.Connected(
                     deviceName = name,
                     address = addr,
                     mtu = currentMtu
                 )
-                onLog("BLE", "Sẵn sàng truyền dữ liệu tới $name (MTU=$currentMtu)")
+                onLog("BLE", "Ready to stream to $name (MTU=$currentMtu)")
                 startRssiPolling()
             }
         }
@@ -363,9 +412,11 @@ class Esp32BleManager(
             status: Int
         ) {
             mainHandler.post {
+                writeWatchdogJob?.cancel()
+                writeWatchdogJob = null
                 isWriting = false
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    onLog("BLE", "Lỗi ghi gói tin BLE (status=$status)")
+                    onLog("BLE", "BLE write error (status=$status)")
                 }
                 drainWriteQueue()
             }
@@ -405,7 +456,7 @@ class Esp32BleManager(
     private fun scheduleReconnect(address: String, name: String) {
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            delay(4000)
+            delay(3500)
             if (!manualDisconnect && _connectionState.value !is BleConnectionState.Connected) {
                 connect(address, name)
             }
@@ -419,6 +470,13 @@ class Esp32BleManager(
             return false
         }
         if (!hasConnectPermission()) return false
+
+        // Coalesce stale pending frames so the ST7735S TFT always gets the freshest telemetry
+        if (!isWriting) {
+            writeQueue.clear()
+        } else if (writeQueue.size > 6) {
+            writeQueue.clear()
+        }
 
         val bytes = payload.toByteArray(Charsets.UTF_8)
         val maxChunk = (currentMtu - 3).coerceAtLeast(20)
@@ -464,7 +522,16 @@ class Esp32BleManager(
 
         if (!started) {
             isWriting = false
-            onLog("BLE", "Không thể ghi chunk BLE")
+            onLog("BLE", "Failed to start BLE chunk write")
+        } else {
+            writeWatchdogJob?.cancel()
+            writeWatchdogJob = scope.launch {
+                delay(1800L)
+                if (isWriting) {
+                    isWriting = false
+                    drainWriteQueue()
+                }
+            }
         }
     }
 }

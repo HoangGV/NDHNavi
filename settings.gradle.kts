@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "NAVI-GKT"
+rootProject.name = "NDH Navi"
 
 include(":app")

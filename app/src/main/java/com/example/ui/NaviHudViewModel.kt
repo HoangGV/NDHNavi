@@ -6,11 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.NaviHudApplication
 import com.example.ble.OledPacketEncoder
 import com.example.firmware.Esp32FirmwareGenerator
+import com.example.firmware.FirmwareTemplateMode
+import com.example.model.AppLanguage
 import com.example.model.BleConnectionState
 import com.example.model.BleDeviceItem
 import com.example.model.HudSettings
 import com.example.model.NavigationState
-import com.example.model.OledPreviewTheme
 import com.example.model.PacketFormat
 import com.example.model.TransmissionLogEntry
 import com.example.service.MapsNavigationListenerService
@@ -104,6 +105,10 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
         bleManager.disconnect()
     }
 
+    fun setSimulationEnabled(enabled: Boolean) {
+        if (enabled) repo.startSimulation() else repo.stopSimulation()
+    }
+
     fun toggleSimulation() {
         if (isSimulating.value) repo.stopSimulation() else repo.startSimulation()
     }
@@ -112,22 +117,11 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
         repo.stepSimulationNext()
     }
 
-    fun sendPacketNow() {
-        val sent = repo.transmitCurrentState(force = true)
-        if (connectionState.value !is BleConnectionState.Connected) {
-            repo.appendLog("SYS", "Chưa kết nối ESP32-C3. Gói mẫu: ${sent.trim()}")
-        }
-    }
-
     fun resetTraveledDistance() {
         repo.resetTraveledDistance()
     }
 
-    fun clearLogs() {
-        repo.clearLogs()
-    }
-
-    fun setLanguage(language: com.example.model.AppLanguage) {
+    fun setLanguage(language: AppLanguage) {
         viewModelScope.launch { settingsRepo.updateLanguage(language) }
     }
 
@@ -143,22 +137,6 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { settingsRepo.updateAutoReconnect(enabled) }
     }
 
-    fun setHeartbeatSeconds(seconds: Int) {
-        viewModelScope.launch { settingsRepo.updateHeartbeatSeconds(seconds) }
-    }
-
-    fun saveUuids(service: String, rx: String, tx: String) {
-        viewModelScope.launch { settingsRepo.updateUuids(service, rx, tx) }
-    }
-
-    fun resetUuids() {
-        viewModelScope.launch { settingsRepo.resetUuidsToDefault() }
-    }
-
-    fun setOledPreviewTheme(theme: OledPreviewTheme) {
-        viewModelScope.launch { settingsRepo.updateOledPreviewTheme(theme) }
-    }
-
     fun setGpsTelemetryEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateGpsTelemetryEnabled(enabled)
@@ -171,7 +149,7 @@ class NaviHudViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun generateEsp32Firmware(
-        mode: com.example.firmware.FirmwareTemplateMode = com.example.firmware.FirmwareTemplateMode.CHRONOS_REPLACEMENT
+        mode: FirmwareTemplateMode = FirmwareTemplateMode.ST7735_NIMBLE
     ): String {
         return Esp32FirmwareGenerator.generateSketch(settings.value, mode)
     }

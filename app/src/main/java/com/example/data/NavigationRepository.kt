@@ -173,7 +173,7 @@ class NavigationRepository(private val appContext: Context) {
     )
 
     init {
-        appendLog("SYS", "NaviHUD sẵn sàng. Hãy cấp quyền Thông báo & kết nối ESP32-C3 BLE.")
+        appendLog("SYS", "NDH Navi sẵn sàng. Cấp quyền Thông báo & kết nối ESP32-C3 BLE trong Cài đặt.")
 
         scope.launch {
             settingsRepository.settingsFlow.collect { newSettings ->
@@ -204,19 +204,23 @@ class NavigationRepository(private val appContext: Context) {
             }
         }
 
-        // Update GPS speed / odometer into active real navigation state
+        // Update GPS speed / odometer into active real navigation or standby speed display
         scope.launch {
             combine(gpsTracker.speedKmh, gpsTracker.traveledMeters) { spd, dist ->
                 spd to dist
             }.collect { (spd, dist) ->
                 val cur = _navigationState.value
-                if (cur.isNavigating && !cur.isSimulation) {
-                    val effectiveTraveled = maxOf(cur.traveledDistanceMeters, dist)
-                    _navigationState.value = cur.copy(
-                        speedKmh = spd,
-                        traveledDistanceMeters = effectiveTraveled,
-                        traveledDistance = GoogleMapsNotificationParser.formatMeters(effectiveTraveled)
-                    )
+                if (!cur.isSimulation) {
+                    if (cur.isNavigating) {
+                        val effectiveTraveled = maxOf(cur.traveledDistanceMeters, dist)
+                        _navigationState.value = cur.copy(
+                            speedKmh = spd,
+                            traveledDistanceMeters = effectiveTraveled,
+                            traveledDistance = GoogleMapsNotificationParser.formatMeters(effectiveTraveled)
+                        )
+                    } else {
+                        _navigationState.value = cur.copy(speedKmh = spd)
+                    }
                 }
             }
         }

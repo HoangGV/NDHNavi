@@ -1,13 +1,14 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,23 +17,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BluetoothConnected
-import androidx.compose.material.icons.filled.BluetoothDisabled
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.NearMe
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,26 +42,20 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BleConnectionState
 import com.example.model.HudSettings
 import com.example.model.NavigationState
-import com.example.ui.components.GocKyThuatChannelCard
-import com.example.ui.components.OledDisplayPreviewCard
+import com.example.ui.components.ManeuverCanvasIcon
+import com.example.ui.components.TftDisplayPreviewCard
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.JetBrainsMonoFamily
 
+/**
+ * Modern Editorial Minimalism Home Screen.
+ * Displays strictly essential map navigation telemetry and the landscape 160x128 TFT 1.8" ST7735S simulator.
+ */
 @Composable
 fun HudDashboardScreen(
     navigationState: NavigationState,
     bleState: BleConnectionState,
     settings: HudSettings,
     currentClock: String,
-    hasNotificationAccess: Boolean,
-    isListenerConnected: Boolean,
-    isSimulating: Boolean,
-    onOpenNotificationSettings: () -> Unit,
-    onNavigateToBluetooth: () -> Unit,
-    onToggleSimulation: () -> Unit,
-    onStepSimulation: () -> Unit,
-    onResetTraveled: () -> Unit,
-    onCycleOledTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -80,324 +67,320 @@ fun HudDashboardScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .widthIn(max = 680.dp)
+                .testTag("home_dashboard_list"),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Clean Quick Status Pills
+            // 1. Hero Landscape 160x128 TFT 1.8" ST7735S Simulator
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val mapsOk = hasNotificationAccess && isListenerConnected
-                    SimpleStatusPill(
-                        title = if (hasNotificationAccess) {
-                            if (isListenerConnected) strings.mapsActive else strings.mapsWaiting
-                        } else {
-                            strings.mapsEnable
-                        },
-                        isOk = mapsOk,
-                        icon = if (hasNotificationAccess) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
-                        onClick = onOpenNotificationSettings,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("status_maps_listener_chip")
-                    )
-
-                    val bleOk = bleState is BleConnectionState.Connected
-                    val bleLabel = when (bleState) {
-                        is BleConnectionState.Connected -> bleState.deviceName
-                        is BleConnectionState.Connecting -> strings.bleConnectingShort
-                        is BleConnectionState.Scanning -> strings.bleScanningShort
-                        else -> strings.bleConnectPrompt
-                    }
-                    SimpleStatusPill(
-                        title = bleLabel,
-                        isOk = bleOk,
-                        icon = if (bleOk) Icons.Filled.BluetoothConnected else Icons.Filled.BluetoothDisabled,
-                        onClick = onNavigateToBluetooth,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("status_ble_chip")
-                    )
-                }
-            }
-
-            // 2. Notification permission prompt (only visible when needed)
-            if (!hasNotificationAccess) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        ),
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.notifBannerTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                Text(
-                                    text = strings.notifBannerBody,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(
-                                onClick = onOpenNotificationSettings,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.tertiary,
-                                    contentColor = MaterialTheme.colorScheme.onTertiary
-                                ),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("grant_notification_access_button")
-                            ) {
-                                Text(strings.btnEnable)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Central 128x64 OLED Live Screen
-            item {
-                OledDisplayPreviewCard(
+                TftDisplayPreviewCard(
                     navigationState = navigationState,
                     bleState = bleState,
                     currentClock = currentClock,
-                    previewTheme = settings.oledPreviewTheme,
-                    stripDiacritics = settings.stripVietnameseDiacritics,
-                    onCycleTheme = onCycleOledTheme
+                    language = settings.language,
+                    stripDiacritics = settings.stripVietnameseDiacritics
                 )
             }
 
-            // 4. Primary Consumer Controls
+            // 2. Primary Direction & Street Editorial Card
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onToggleSimulation,
-                        colors = if (isSimulating) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        } else {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("toggle_simulation_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isSimulating) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                EditorialSectionLabel(text = strings.sectionDirection)
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isSimulating) strings.btnStopDemo else strings.btnDemoOled, maxLines = 1)
-                    }
-
-                    FilledTonalButton(
-                        onClick = onStepSimulation,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("step_simulation_button")
-                    ) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = strings.cdNextTurn, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.btnNextStep, maxLines = 1)
-                    }
-
-                    FilledTonalIconButton(
-                        onClick = onResetTraveled,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("reset_traveled_button")
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = strings.cdResetDistance)
-                    }
-                }
-            }
-
-            // 5. Modern 2x2 Trip Telemetry Card
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
+                        .testTag("direction_summary_card")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = if (navigationState.isNavigating) {
-                                    "${navigationState.maneuver.label(settings.language)}: ${navigationState.streetName.ifBlank { navigationState.instruction }}"
-                                } else {
-                                    strings.summaryEmptyHint
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                            ManeuverCanvasIcon(
+                                maneuver = navigationState.maneuver,
+                                roundaboutExit = navigationState.roundaboutExit,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
+                        }
+
+                        Spacer(modifier = Modifier.width(16.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (navigationState.isNavigating) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = navigationState.maneuver.label(settings.language),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    navigationState.roundaboutExit?.let { exit ->
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = strings.roundAboutExitLabel(exit),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = currentClock,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    text = navigationState.streetName.ifBlank { navigationState.instruction },
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (navigationState.instruction.isNotBlank() &&
+                                    navigationState.instruction != navigationState.streetName
+                                ) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = navigationState.instruction,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = strings.homeIdleTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = strings.homeIdleHint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                    }
+                }
+            }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            MiniStatBox(
-                                label = strings.statNextTurn,
-                                value = navigationState.nextTurnDistance,
+            // 3. Essential Navigation Telemetry Grid
+            item {
+                EditorialSectionLabel(text = strings.sectionTelemetry)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .testTag("telemetry_grid_card")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Row 1: Speed & Remaining Distance
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            EditorialMetricCell(
+                                icon = Icons.Outlined.Speed,
+                                label = strings.metricSpeed,
+                                value = navigationState.speedKmh?.let { "$it ${strings.tftSpeedUnit}" } ?: "-- ${strings.tftSpeedUnit}",
+                                highlight = navigationState.speedKmh != null && navigationState.speedKmh > 0,
                                 modifier = Modifier.weight(1f)
                             )
-                            MiniStatBox(
-                                label = strings.statTraveled,
-                                value = "${navigationState.traveledDistance} (${navigationState.progressPercent}%)",
+                            VerticalHairline()
+                            EditorialMetricCell(
+                                icon = Icons.Outlined.Route,
+                                label = strings.metricRemainingDist,
+                                value = navigationState.remainingDistance,
+                                highlight = false,
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Row 2: Travel Time & ETA
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            EditorialMetricCell(
+                                icon = Icons.Outlined.Timer,
+                                label = strings.metricTravelTime,
+                                value = navigationState.remainingTime,
+                                highlight = false,
+                                modifier = Modifier.weight(1f)
+                            )
+                            VerticalHairline()
+                            EditorialMetricCell(
+                                icon = Icons.Outlined.Schedule,
+                                label = strings.metricEta,
+                                value = navigationState.eta,
+                                highlight = false,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Row 3: Next Turn Distance & Traveled Distance
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            EditorialMetricCell(
+                                icon = Icons.Outlined.NearMe,
+                                label = strings.metricNextTurn,
+                                value = navigationState.nextTurnDistance,
+                                highlight = navigationState.isNavigating,
+                                modifier = Modifier.weight(1f)
+                            )
+                            VerticalHairline()
+                            EditorialMetricCell(
+                                icon = Icons.Outlined.Flag,
+                                label = strings.metricTraveled,
+                                value = navigationState.traveledDistance,
+                                highlight = false,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Route Progress & Clock Bar
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            MiniStatBox(
-                                label = strings.statRemaining,
-                                value = "${navigationState.remainingDistance} • ${navigationState.remainingTime}",
-                                modifier = Modifier.weight(1f)
-                            )
-                            MiniStatBox(
-                                label = strings.statEtaSpeed,
-                                value = navigationState.speedKmh?.let { "${navigationState.eta} • $it km/h" }
-                                    ?: navigationState.eta,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${strings.metricProgress} · ${navigationState.progressPercent}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = currentClock,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                val fraction = (navigationState.progressPercent.coerceIn(0, 100)) / 100f
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 6. Góc Kỹ Thuật Brand & Channel Link
             item {
-                GocKyThuatChannelCard()
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SimpleStatusPill(
-    title: String,
-    isOk: Boolean,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val bgColor = if (isOk) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    val fgColor = if (isOk) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = bgColor,
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (isOk) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary)
-            )
-            Icon(imageVector = icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(18.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = fgColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
+private fun EditorialSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 2.dp)
+    )
 }
 
 @Composable
-private fun MiniStatBox(
+private fun VerticalHairline() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(84.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
+}
+
+@Composable
+private fun EditorialMetricCell(
+    icon: ImageVector,
     label: String,
     value: String,
+    highlight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier
+    Column(
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = value,
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum"
+            ),
+            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

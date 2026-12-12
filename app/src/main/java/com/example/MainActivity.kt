@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,17 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -61,21 +62,17 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.model.AppLanguage
-import com.example.model.OledPreviewTheme
 import com.example.ui.NaviHudViewModel
-import com.example.ui.components.GktTopBarLeftBrand
-import com.example.ui.components.LanguageQuickToggleChip
+import com.example.ui.components.CompactStatusIndicator
+import com.example.ui.components.NdhNaviBrandMark
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
-import com.example.ui.screens.BluetoothScreen
 import com.example.ui.screens.HudDashboardScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.NaviHudTheme
 import kotlinx.coroutines.launch
 
-const val ROUTE_HUD = "hud_dashboard"
-const val ROUTE_BLUETOOTH = "bluetooth"
+const val ROUTE_HOME = "home"
 const val ROUTE_SETTINGS = "settings"
 
 private data class NavDestinationItem(
@@ -90,14 +87,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NaviHudAppRoot()
+            NdhNaviAppRoot()
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NaviHudAppRoot(viewModel: NaviHudViewModel = viewModel()) {
+fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -179,21 +176,15 @@ fun NaviHudAppRoot(viewModel: NaviHudViewModel = viewModel()) {
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HUD
+    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
 
     val destinations = remember {
         listOf(
             NavDestinationItem(
-                route = ROUTE_HUD,
+                route = ROUTE_HOME,
                 selectedIcon = Icons.Filled.Navigation,
                 unselectedIcon = Icons.Outlined.Navigation,
-                testTag = "nav_tab_hud"
-            ),
-            NavDestinationItem(
-                route = ROUTE_BLUETOOTH,
-                selectedIcon = Icons.Filled.Bluetooth,
-                unselectedIcon = Icons.Outlined.Bluetooth,
-                testTag = "nav_tab_bluetooth"
+                testTag = "nav_tab_home"
             ),
             NavDestinationItem(
                 route = ROUTE_SETTINGS,
@@ -206,10 +197,9 @@ fun NaviHudAppRoot(viewModel: NaviHudViewModel = viewModel()) {
 
     val tabLabel: (String) -> String = { route ->
         when (route) {
-            ROUTE_HUD -> strings.tabHud
-            ROUTE_BLUETOOTH -> strings.tabBluetooth
+            ROUTE_HOME -> strings.tabHome
             ROUTE_SETTINGS -> strings.tabSettings
-            else -> strings.tabHud
+            else -> strings.tabHome
         }
     }
 
@@ -230,61 +220,61 @@ fun NaviHudAppRoot(viewModel: NaviHudViewModel = viewModel()) {
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
-                        TopAppBar(
-                            title = {
-                                val subtitle = when (currentRoute) {
-                                    ROUTE_HUD -> strings.routeSubtitleHud
-                                    ROUTE_BLUETOOTH -> strings.routeSubtitleBluetooth
-                                    ROUTE_SETTINGS -> strings.routeSubtitleSettings
-                                    else -> strings.routeSubtitleHud
-                                }
-                                GktTopBarLeftBrand(subtitle = subtitle)
-                            },
-                            actions = {
-                                LanguageQuickToggleChip(
-                                    currentLanguage = settings.language,
-                                    onToggleLanguage = {
-                                        val nextLang = if (settings.language == AppLanguage.ENGLISH) {
-                                            AppLanguage.VIETNAMESE
-                                        } else {
-                                            AppLanguage.ENGLISH
-                                        }
-                                        viewModel.setLanguage(nextLang)
-                                    },
-                                    modifier = Modifier.padding(end = 8.dp)
+                        Column(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                            TopAppBar(
+                                title = { NdhNaviBrandMark() },
+                                actions = {
+                                    CompactStatusIndicator(
+                                        bleState = bleState,
+                                        isSimulating = isSimulating,
+                                        onClick = { navigateToRoute(ROUTE_SETTINGS) },
+                                        modifier = Modifier.padding(end = 12.dp)
+                                    )
+                                },
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    titleContentColor = MaterialTheme.colorScheme.onBackground
                                 )
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background,
-                                titleContentColor = MaterialTheme.colorScheme.onBackground
-                            ),
-                            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                        )
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
                     },
                     bottomBar = {
                         if (!useNavRail) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                windowInsets = WindowInsets.navigationBars
-                            ) {
-                                destinations.forEach { dest ->
-                                    val selected = currentRoute == dest.route
-                                    val label = tabLabel(dest.route)
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateToRoute(dest.route) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = label
-                                            )
-                                        },
-                                        label = { Text(label, maxLines = 1) },
-                                        modifier = Modifier.testTag(dest.testTag)
-                                    )
+                            Column {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp,
+                                    windowInsets = WindowInsets.navigationBars
+                                ) {
+                                    destinations.forEach { dest ->
+                                        val selected = currentRoute == dest.route
+                                        val label = tabLabel(dest.route)
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateToRoute(dest.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = label
+                                                )
+                                            },
+                                            label = { Text(label, maxLines = 1) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -322,69 +312,32 @@ fun NaviHudAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                         Box(modifier = Modifier.weight(1f)) {
                             NavHost(
                                 navController = navController,
-                                startDestination = ROUTE_HUD
+                                startDestination = ROUTE_HOME
                             ) {
-                                composable(ROUTE_HUD) {
+                                composable(ROUTE_HOME) {
                                     HudDashboardScreen(
                                         navigationState = navigationState,
                                         bleState = bleState,
                                         settings = settings,
-                                        currentClock = currentClock,
-                                        hasNotificationAccess = hasNotificationAccess,
-                                        isListenerConnected = isListenerActive,
-                                        isSimulating = isSimulating,
-                                        onOpenNotificationSettings = openNotificationListenerSettings,
-                                        onNavigateToBluetooth = { navigateToRoute(ROUTE_BLUETOOTH) },
-                                        onToggleSimulation = { viewModel.toggleSimulation() },
-                                        onStepSimulation = { viewModel.stepSimulationNext() },
-                                        onResetTraveled = { viewModel.resetTraveledDistance() },
-                                        onCycleOledTheme = {
-                                            val entries = OledPreviewTheme.entries
-                                            val nextIdx = (entries.indexOf(settings.oledPreviewTheme) + 1) % entries.size
-                                            viewModel.setOledPreviewTheme(entries[nextIdx])
-                                        }
-                                    )
-                                }
-
-                                composable(ROUTE_BLUETOOTH) {
-                                    BluetoothScreen(
-                                        bleState = bleState,
-                                        discoveredDevices = discoveredDevices,
-                                        settings = settings,
-                                        hasBlePermissions = hasBlePermissions,
-                                        isBluetoothEnabled = isBluetoothEnabled,
-                                        onRequestBlePermissions = {
-                                            blePermissionLauncher.launch(viewModel.requiredBlePermissions())
-                                        },
-                                        onEnableBluetoothPrompt = {
-                                            enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                                        },
-                                        onStartScan = {
-                                            if (!hasBlePermissions) {
-                                                blePermissionLauncher.launch(viewModel.requiredBlePermissions())
-                                            } else {
-                                                viewModel.startBleScan()
-                                            }
-                                        },
-                                        onStopScan = { viewModel.stopBleScan() },
-                                        onConnectDevice = { device ->
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            }
-                                            viewModel.connectToDevice(device.address, device.name)
-                                        },
-                                        onReconnectLast = { viewModel.reconnectLastDevice() },
-                                        onDisconnect = { viewModel.disconnectBle() }
+                                        currentClock = currentClock
                                     )
                                 }
 
                                 composable(ROUTE_SETTINGS) {
                                     SettingsScreen(
                                         settings = settings,
+                                        bleState = bleState,
+                                        discoveredDevices = discoveredDevices,
+                                        isSimulating = isSimulating,
                                         hasNotificationAccess = hasNotificationAccess,
+                                        isListenerConnected = isListenerActive,
+                                        hasBlePermissions = hasBlePermissions,
+                                        isBluetoothEnabled = isBluetoothEnabled,
                                         hasLocationPermission = hasLocationPermission,
                                         onLanguageChange = { viewModel.setLanguage(it) },
+                                        onDarkThemeChange = { viewModel.setDarkTheme(it) },
                                         onOpenNotificationSettings = openNotificationListenerSettings,
+                                        onStripDiacriticsChange = { viewModel.setStripDiacritics(it) },
                                         onToggleGpsTelemetry = { enable ->
                                             if (enable && !hasLocationPermission) {
                                                 locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -392,9 +345,42 @@ fun NaviHudAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                                 viewModel.setGpsTelemetryEnabled(enable)
                                             }
                                         },
+                                        onToggleDemoMode = { enable ->
+                                            viewModel.setSimulationEnabled(enable)
+                                        },
+                                        onStepSimulation = { viewModel.stepSimulationNext() },
+                                        onResetTraveled = { viewModel.resetTraveledDistance() },
+                                        onRequestBlePermissions = {
+                                            blePermissionLauncher.launch(viewModel.requiredBlePermissions())
+                                        },
+                                        onEnableBluetoothPrompt = {
+                                            enableBluetoothLauncher.launch(
+                                                Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                                            )
+                                        },
+                                        onStartBleScan = {
+                                            if (!hasBlePermissions) {
+                                                blePermissionLauncher.launch(viewModel.requiredBlePermissions())
+                                            } else {
+                                                viewModel.startBleScan()
+                                            }
+                                        },
+                                        onStopBleScan = { viewModel.stopBleScan() },
+                                        onConnectBleDevice = { device ->
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                            viewModel.connectToDevice(device.address, device.name)
+                                        },
+                                        onReconnectLastBle = { viewModel.reconnectLastDevice() },
+                                        onDisconnectBle = { viewModel.disconnectBle() },
                                         onAutoReconnectChange = { viewModel.setAutoReconnect(it) },
-                                        onOledPreviewThemeChange = { viewModel.setOledPreviewTheme(it) },
-                                        onDarkThemeChange = { viewModel.setDarkTheme(it) }
+                                        onGetFirmwareSketch = { viewModel.generateEsp32Firmware() },
+                                        onFirmwareCopied = {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackFirmwareCopied)
+                                            }
+                                        }
                                     )
                                 }
                             }

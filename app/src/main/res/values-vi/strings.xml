@@ -1,12 +1,8 @@
 <resources>
-    <string name="app_name">NAVI-GKT</string>
-    <string name="notification_listener_label">NAVI-GKT - Đọc chỉ đường Google Maps</string>
+    <string name="app_name">NDH Navi</string>
+    <string name="notification_listener_label">NDH Navi - Đọc chỉ đường Google Maps</string>
     <string name="foreground_service_channel_name">Kết nối ESP32-C3 BLE</string>
-    <string name="foreground_service_channel_desc">Duy trì truyền dữ liệu chỉ đường từ Google Maps sang màn hình OLED ESP32-C3</string>
-    <string name="tab_hud">Màn hình</string>
-    <string name="tab_bluetooth">Bluetooth</string>
+    <string name="foreground_service_channel_desc">Truyền dữ liệu chỉ đường Google Maps qua BLE tới ESP32-C3 SuperMini màn hình TFT 1.8 inch ST7735S</string>
+    <string name="tab_home">Trang chủ</string>
     <string name="tab_settings">Cài đặt</string>
-    <string name="creator_channel_name">Góc Kỹ Thuật</string>
-    <string name="creator_channel_handle">@gockythuat07</string>
-    <string name="creator_youtube_url">https://www.youtube.com/@gockythuat07</string>
 </resources>
