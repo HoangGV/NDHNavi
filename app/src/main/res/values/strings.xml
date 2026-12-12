@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">NAVI-GKT</string>
+    <string name="notification_listener_label">NAVI-GKT - Google Maps Navigation</string>
+    <string name="foreground_service_channel_name">ESP32-C3 BLE Bridge</string>
+    <string name="foreground_service_channel_desc">Keeps turn-by-turn Google Maps navigation streaming to ESP32-C3 OLED</string>
+    <string name="tab_hud">HUD Screen</string>
+    <string name="tab_bluetooth">Bluetooth</string>
+    <string name="tab_settings">Settings</string>
+    <string name="creator_channel_name">Góc Kỹ Thuật</string>
+    <string name="creator_channel_handle">@gockythuat07</string>
+    <string name="creator_youtube_url">https://www.youtube.com/@gockythuat07</string>
+</resources>
