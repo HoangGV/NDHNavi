@@ -87,6 +87,8 @@ fun SettingsScreen(
     onAutoReconnectChange: (Boolean) -> Unit,
     onGetFirmwareSketch: () -> String,
     onFirmwareCopied: () -> Unit,
+    onFirmwareDownloaded: () -> Unit,
+    onFirmwareDownloadFailed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -223,7 +225,9 @@ fun SettingsScreen(
                     onDisconnect = onDisconnectBle,
                     onAutoReconnectChange = onAutoReconnectChange,
                     onGetFirmwareSketch = onGetFirmwareSketch,
-                    onFirmwareCopied = onFirmwareCopied
+                    onFirmwareCopied = onFirmwareCopied,
+                    onFirmwareDownloaded = onFirmwareDownloaded,
+                    onFirmwareDownloadFailed = onFirmwareDownloadFailed
                 )
             }
 

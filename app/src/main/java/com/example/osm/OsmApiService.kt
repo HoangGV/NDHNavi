@@ -54,8 +54,16 @@ object OsmApiService {
             val obj = JSONObject(body)
             val name = obj.optString("name").trim()
             val display = obj.optString("display_name").trim()
-            name.ifBlank { display.split(",").take(2).joinToString(", ").trim() }
-                .ifBlank { null }
+            val parts = display.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            when {
+                name.isNotBlank() && parts.size > 1 -> {
+                    val rest = parts.filterNot { it.equals(name, ignoreCase = true) }.take(2)
+                    if (rest.isNotEmpty()) "$name, ${rest.joinToString(", ")}" else name
+                }
+                name.isNotBlank() -> name
+                parts.isNotEmpty() -> parts.take(3).joinToString(", ")
+                else -> null
+            }
         }.getOrNull()
     }
 
@@ -96,7 +104,8 @@ object OsmApiService {
             if (polyline.size < 2) return@runCatching null
 
             val steps = mutableListOf<OsmRouteStep>()
-            val sideRoads = mutableListOf<com.example.model.OsmIntersectionBranch>()
+            val rawSideRoads = mutableListOf<com.example.model.OsmIntersectionBranch>()
+            val roundaboutAnchors = mutableListOf<GeoPoint>()
             val legs = routeObj.optJSONArray("legs")
             if (legs != null && legs.length() > 0) {
                 for (l in 0 until legs.length()) {
@@ -120,6 +129,13 @@ object OsmApiService {
                         val durS = stepObj.optDouble("duration", 0.0).roundToInt()
                         val maneuver = mapOsrmManeuver(mType, modifier)
                         val nearestIdx = OsmMiniMapProjector.findNearestPolylineIndex(polyline, stepLoc)
+                        val isRoundaboutStep = maneuver == ManeuverType.ROUNDABOUT ||
+                            mType.lowercase(Locale.ROOT).contains("roundabout") ||
+                            mType.lowercase(Locale.ROOT).contains("rotary")
+
+                        if (isRoundaboutStep) {
+                            roundaboutAnchors.add(stepLoc)
+                        }
 
                         // Parse every intersection's unchosen road branches (non-route side streets)
                         val intersections = stepObj.optJSONArray("intersections")
@@ -133,6 +149,9 @@ object OsmApiService {
                                     lat = interLocArr.getDouble(1),
                                     lon = interLocArr.getDouble(0)
                                 )
+                                if (isRoundaboutStep) {
+                                    roundaboutAnchors.add(junction)
+                                }
                                 val inIdx = interObj.optInt("in", -1)
                                 val outIdx = interObj.optInt("out", -1)
                                 for (b in 0 until bearingsArr.length()) {
@@ -144,7 +163,7 @@ object OsmApiService {
                                             bearingDeg = bearingDeg,
                                             distanceMeters = 75.0
                                         )
-                                        sideRoads.add(
+                                        rawSideRoads.add(
                                             com.example.model.OsmIntersectionBranch(
                                                 origin = junction,
                                                 endPoint = branchEnd
@@ -174,6 +193,12 @@ object OsmApiService {
                 }
             }
 
+            val consolidatedSideRoads = OsmMiniMapProjector.consolidateSideRoads(
+                rawBranches = rawSideRoads,
+                routePolyline = polyline,
+                roundaboutAnchors = roundaboutAnchors
+            )
+
             OsmRoute(
                 origin = origin,
                 destination = destination,
@@ -182,7 +207,7 @@ object OsmApiService {
                 steps = steps,
                 totalDistanceMeters = totalDistance,
                 totalDurationSeconds = totalDuration,
-                sideRoads = sideRoads
+                sideRoads = consolidatedSideRoads
             )
         }.getOrNull()
     }

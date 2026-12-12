@@ -21,6 +21,8 @@ data class AppStrings(
     val snackNeedLocationPermission: String,
     val snackOpenNotificationSettingsHelp: String,
     val snackFirmwareCopied: String,
+    val snackFirmwareDownloaded: String,
+    val snackFirmwareDownloadFailed: String,
 
     // Home Screen — Built-in Free OSM Search & Map
     val osmSearchPlaceholder: String,
@@ -126,6 +128,7 @@ data class AppStrings(
     val firmwareDialogTitle: String,
     val firmwareDialogSubtitle: String,
     val btnCopyCode: String,
+    val btnDownloadCode: String,
     val btnClose: String,
 
     // Demo Mode
@@ -165,6 +168,8 @@ private val VietnameseStrings = AppStrings(
     snackNeedLocationPermission = "Cần cấp quyền vị trí để định vị và đo tốc độ GPS",
     snackOpenNotificationSettingsHelp = "Mở Cài đặt → Quyền truy cập thông báo → Bật NDH Navi",
     snackFirmwareCopied = "Đã sao chép mã nguồn ESP32-C3 ST7735S",
+    snackFirmwareDownloaded = "Đã tải xuống mã ESP32-C3 (.ino)",
+    snackFirmwareDownloadFailed = "Không thể lưu tệp mã nguồn ESP32",
 
     osmSearchPlaceholder = "Nhập điểm đến (vd: Chợ Bến Thành)...",
     osmSearchAction = "Tìm",
@@ -270,6 +275,7 @@ private val VietnameseStrings = AppStrings(
     firmwareDialogTitle = "ESP32-C3 SuperMini + TFT ST7735S",
     firmwareDialogSubtitle = "Tự xoay dọc 128×160 (OSM Mini-Map) & ngang 160×128 (Google Maps)",
     btnCopyCode = "Sao chép mã",
+    btnDownloadCode = "Tải xuống",
     btnClose = "Đóng",
 
     demoModeTitle = "Mô phỏng hoạt động màn hình TFT",
@@ -299,6 +305,8 @@ private val EnglishStrings = AppStrings(
     snackNeedLocationPermission = "Location permission is required for GPS position and speed",
     snackOpenNotificationSettingsHelp = "Open Settings → Notification access → Enable NDH Navi",
     snackFirmwareCopied = "Copied ESP32-C3 ST7735S firmware sketch",
+    snackFirmwareDownloaded = "Downloaded ESP32-C3 sketch (.ino)",
+    snackFirmwareDownloadFailed = "Failed to save ESP32 firmware file",
 
     osmSearchPlaceholder = "Enter destination...",
     osmSearchAction = "Search",
@@ -404,6 +412,7 @@ private val EnglishStrings = AppStrings(
     firmwareDialogTitle = "ESP32-C3 SuperMini + TFT ST7735S",
     firmwareDialogSubtitle = "Auto-rotates Portrait 128×160 (OSM Mini-Map) & Landscape 160×128 (Google Maps)",
     btnCopyCode = "Copy Sketch",
+    btnDownloadCode = "Download",
     btnClose = "Close",
 
     demoModeTitle = "TFT Display Demo Mode",

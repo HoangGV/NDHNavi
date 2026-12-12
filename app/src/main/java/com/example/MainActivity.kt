@@ -463,6 +463,16 @@ fun NdhNaviAppRoot(viewModel: NaviHudViewModel = viewModel()) {
                                             scope.launch {
                                                 snackbarHostState.showSnackbar(strings.snackFirmwareCopied)
                                             }
+                                        },
+                                        onFirmwareDownloaded = {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackFirmwareDownloaded)
+                                            }
+                                        },
+                                        onFirmwareDownloadFailed = {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(strings.snackFirmwareDownloadFailed)
+                                            }
                                         }
                                     )
                                 }

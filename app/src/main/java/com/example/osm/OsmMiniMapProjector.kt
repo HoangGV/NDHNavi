@@ -80,6 +80,99 @@ object OsmMiniMapProjector {
         return bestIdx
     }
 
+    fun angularDiffDegrees(a: Double, b: Double): Double {
+        val diff = ((a - b) % 360.0 + 540.0) % 360.0 - 180.0
+        return kotlin.math.abs(diff)
+    }
+
+    /**
+     * Merges duplicate nearly-parallel side roads (such as dual-carriageway 2-way spokes
+     * entering/exiting a roundabout ~10-42m apart) into a single clean gray branch, and drops
+     * ghost opposite-lane branches that run parallel on top of the active route itself.
+     */
+    fun consolidateSideRoads(
+        rawBranches: List<OsmIntersectionBranch>,
+        routePolyline: List<GeoPoint> = emptyList(),
+        roundaboutAnchors: List<GeoPoint> = emptyList()
+    ): List<OsmIntersectionBranch> {
+        if (rawBranches.isEmpty()) return emptyList()
+
+        data class BranchMeta(
+            val origin: GeoPoint,
+            val bearingDeg: Double,
+            val lengthM: Double,
+            val isRoundabout: Boolean
+        )
+
+        val candidates = rawBranches.mapNotNull { b ->
+            val len = distanceMeters(b.origin, b.endPoint).coerceAtLeast(1.0)
+            val bearing = bearingDegrees(b.origin, b.endPoint).toDouble()
+            val nearRoundabout = roundaboutAnchors.any { distanceMeters(it, b.origin) <= 65.0 }
+
+            // Drop ghost opposite-lane branch that parallels the active route polyline right next to it
+            if (routePolyline.size >= 2) {
+                val midPt = destinationPoint(b.origin, bearing, (len * 0.45).coerceAtMost(35.0))
+                val endSample = destinationPoint(b.origin, bearing, (len * 0.85).coerceAtMost(65.0))
+                val midIdx = findNearestPolylineIndex(routePolyline, midPt)
+                val endIdx = findNearestPolylineIndex(routePolyline, endSample)
+                val midDistToRoute = distanceMeters(midPt, routePolyline[midIdx])
+                val endDistToRoute = distanceMeters(endSample, routePolyline[endIdx])
+                if (midDistToRoute <= 22.0 && endDistToRoute <= 26.0) {
+                    return@mapNotNull null
+                }
+            }
+
+            BranchMeta(
+                origin = b.origin,
+                bearingDeg = bearing,
+                lengthM = len,
+                isRoundabout = nearRoundabout
+            )
+        }
+
+        // Cluster nearby parallel branches (e.g., incoming + outgoing lanes of a 2-way spoke at a roundabout)
+        val used = BooleanArray(candidates.size)
+        val merged = mutableListOf<OsmIntersectionBranch>()
+
+        for (i in candidates.indices) {
+            if (used[i]) continue
+            used[i] = true
+            val seed = candidates[i]
+            val group = mutableListOf(seed)
+
+            val originDistThreshold = if (seed.isRoundabout) 46.0 else 28.0
+            val angleThreshold = if (seed.isRoundabout) 34.0 else 24.0
+
+            for (j in (i + 1) until candidates.size) {
+                if (used[j]) continue
+                val other = candidates[j]
+                val dist = distanceMeters(seed.origin, other.origin)
+                val angDiff = angularDiffDegrees(seed.bearingDeg, other.bearingDeg)
+                if (dist <= originDistThreshold && angDiff <= angleThreshold) {
+                    used[j] = true
+                    group.add(other)
+                }
+            }
+
+            val avgLat = group.map { it.origin.lat }.average()
+            val avgLon = group.map { it.origin.lon }.average()
+            val sinSum = group.sumOf { sin(Math.toRadians(it.bearingDeg)) }
+            val cosSum = group.sumOf { cos(Math.toRadians(it.bearingDeg)) }
+            val avgBearing = ((Math.toDegrees(atan2(sinSum, cosSum)) + 360.0) % 360.0)
+            val avgLen = group.map { it.lengthM }.average().coerceIn(55.0, 90.0)
+
+            val mergedOrigin = GeoPoint(avgLat, avgLon)
+            merged.add(
+                OsmIntersectionBranch(
+                    origin = mergedOrigin,
+                    endPoint = destinationPoint(mergedOrigin, avgBearing, avgLen)
+                )
+            )
+        }
+
+        return merged
+    }
+
     fun totalPolylineMeters(polyline: List<GeoPoint>): Double {
         if (polyline.size < 2) return 0.0
         var total = 0.0

@@ -53,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -121,6 +122,19 @@ fun HudDashboardScreen(
 
     val isOsmMode = settings.isOsmMiniMapDefault
     val displayedRoute = activeOsmRoute ?: previewRoute
+
+    // Automatically show selected destination name/address in the input box (from search, map tap, or offline route)
+    LaunchedEffect(selectedDestination, displayedRoute?.destinationName) {
+        val resolvedLabel = when {
+            selectedDestination != null -> selectedDestination.displayName.ifBlank { selectedDestination.shortName }
+            displayedRoute != null -> displayedRoute.destinationName
+            else -> null
+        }
+        if (!resolvedLabel.isNullOrBlank()) {
+            searchQuery = resolvedLabel
+        }
+    }
+
     val mapCenter = navigationState.vehiclePosition
         ?: displayedRoute?.destination
         ?: selectedDestination?.point
@@ -258,7 +272,7 @@ fun HudDashboardScreen(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clickable {
-                                                        searchQuery = place.shortName
+                                                        searchQuery = place.displayName.ifBlank { place.shortName }
                                                         focusManager.clearFocus()
                                                         onSelectDestination(place)
                                                     }

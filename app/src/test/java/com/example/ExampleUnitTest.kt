@@ -201,6 +201,38 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun osmMiniMapProjector_mergesDualCarriagewayRoundaboutBranches() {
+        val center = com.example.model.GeoPoint(16.4637, 107.5909)
+        // Simulate a 6-way roundabout (spokes every 60 deg), where each 2-way spoke has 2 parallel lanes ~16m apart
+        val rawBranches = mutableListOf<com.example.model.OsmIntersectionBranch>()
+        for (spoke in 0 until 6) {
+            val baseAngle = spoke * 60.0
+            val laneAOrigin = OsmMiniMapProjector.destinationPoint(center, baseAngle - 10.0, 22.0)
+            val laneBOrigin = OsmMiniMapProjector.destinationPoint(center, baseAngle + 10.0, 22.0)
+            rawBranches.add(
+                com.example.model.OsmIntersectionBranch(
+                    origin = laneAOrigin,
+                    endPoint = OsmMiniMapProjector.destinationPoint(laneAOrigin, baseAngle - 4.0, 75.0)
+                )
+            )
+            rawBranches.add(
+                com.example.model.OsmIntersectionBranch(
+                    origin = laneBOrigin,
+                    endPoint = OsmMiniMapProjector.destinationPoint(laneBOrigin, baseAngle + 4.0, 75.0)
+                )
+            )
+        }
+        assertEquals(12, rawBranches.size)
+
+        val consolidated = OsmMiniMapProjector.consolidateSideRoads(
+            rawBranches = rawBranches,
+            routePolyline = emptyList(),
+            roundaboutAnchors = listOf(center)
+        )
+        assertEquals(6, consolidated.size)
+    }
+
+    @Test
     fun osmMiniMapProjector_detectsOffRouteAndGuidesBackToMissedJunction() {
         val route = OsmMiniMapProjector.buildDefaultDemoRoute()
         val onRoutePoint = route.polyline[8]

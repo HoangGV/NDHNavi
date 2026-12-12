@@ -1,9 +1,12 @@
 package com.example.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,12 +24,14 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -73,12 +79,33 @@ fun BleSettingsSection(
     onAutoReconnectChange: (Boolean) -> Unit,
     onGetFirmwareSketch: () -> String,
     onFirmwareCopied: () -> Unit,
+    onFirmwareDownloaded: () -> Unit,
+    onFirmwareDownloadFailed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var filterEspOnly by remember { mutableStateOf(false) }
     var showFirmwareDialog by remember { mutableStateOf(false) }
+
+    val saveFirmwareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val saved = runCatching {
+            val code = onGetFirmwareSketch()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(code.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("Cannot open output stream")
+        }.isSuccess
+        if (saved) {
+            onFirmwareDownloaded()
+        } else {
+            onFirmwareDownloadFailed()
+        }
+    }
 
     val filteredDevices = remember(discoveredDevices, filterEspOnly) {
         if (filterEspOnly) discoveredDevices.filter { it.isLikelyEsp32 } else discoveredDevices
@@ -400,18 +427,38 @@ fun BleSettingsSection(
                 )
             }
 
-            // ESP32-C3 + ST7735S Arduino Firmware Viewer Button
-            OutlinedButton(
-                onClick = { showFirmwareDialog = true },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("open_firmware_dialog_button")
+            // ESP32-C3 + ST7735S Arduino Firmware Viewer & Download Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(strings.btnFirmwareCode, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                OutlinedButton(
+                    onClick = { showFirmwareDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("open_firmware_dialog_button")
+                ) {
+                    Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.btnFirmwareCode, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                FilledTonalButton(
+                    onClick = { saveFirmwareLauncher.launch("NDH_Navi_ESP32C3_ST7735S.ino") },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("download_firmware_inline_button")
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.btnDownloadCode, maxLines = 1)
+                }
             }
         }
     }
@@ -452,16 +499,30 @@ fun BleSettingsSection(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(sketchCode))
-                        onFirmwareCopied()
-                        showFirmwareDialog = false
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            saveFirmwareLauncher.launch("NDH_Navi_ESP32C3_ST7735S.ino")
+                            showFirmwareDialog = false
+                        },
+                        modifier = Modifier.testTag("download_firmware_dialog_button")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.btnDownloadCode, maxLines = 1)
                     }
-                ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.btnCopyCode)
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(sketchCode))
+                            onFirmwareCopied()
+                            showFirmwareDialog = false
+                        },
+                        modifier = Modifier.testTag("copy_firmware_dialog_button")
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.btnCopyCode, maxLines = 1)
+                    }
                 }
             },
             dismissButton = {
