@@ -137,13 +137,15 @@ object OsmApiService {
                             roundaboutAnchors.add(stepLoc)
                         }
 
-                        // Parse every intersection's unchosen road branches (non-route side streets)
+                        // Parse every intersection's unchosen ENTERABLE road branches (entry == true)
+                        // Skipping entry == false eliminates incoming halves of divided 2-way roads both at roundabouts and boulevards!
                         val intersections = stepObj.optJSONArray("intersections")
                         if (intersections != null) {
                             for (k in 0 until intersections.length()) {
                                 val interObj = intersections.optJSONObject(k) ?: continue
                                 val interLocArr = interObj.optJSONArray("location") ?: continue
                                 val bearingsArr = interObj.optJSONArray("bearings") ?: continue
+                                val entryArr = interObj.optJSONArray("entry")
                                 if (interLocArr.length() < 2 || bearingsArr.length() < 2) continue
                                 val junction = GeoPoint(
                                     lat = interLocArr.getDouble(1),
@@ -154,14 +156,21 @@ object OsmApiService {
                                 }
                                 val inIdx = interObj.optInt("in", -1)
                                 val outIdx = interObj.optInt("out", -1)
+                                val isExitRoundaboutNode = mType.lowercase(Locale.ROOT).startsWith("exit") && k == 0
                                 for (b in 0 until bearingsArr.length()) {
                                     if (b == inIdx || b == outIdx) continue
+                                    // Skip non-enterable one-way incoming carriageways (eliminates duplicate 2-way pairs!)
+                                    if (entryArr != null && b < entryArr.length() && !entryArr.optBoolean(b, true)) {
+                                        continue
+                                    }
+                                    // At roundabout exit node, the unchosen branch is the continuing roundabout ring which curves back across the circle
+                                    if (isExitRoundaboutNode) continue
                                     val bearingDeg = bearingsArr.optDouble(b, Double.NaN)
                                     if (!bearingDeg.isNaN()) {
                                         val branchEnd = OsmMiniMapProjector.destinationPoint(
                                             origin = junction,
                                             bearingDeg = bearingDeg,
-                                            distanceMeters = 75.0
+                                            distanceMeters = 70.0
                                         )
                                         rawSideRoads.add(
                                             com.example.model.OsmIntersectionBranch(

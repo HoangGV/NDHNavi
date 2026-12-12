@@ -86,9 +86,10 @@ object OsmMiniMapProjector {
     }
 
     /**
-     * Merges duplicate nearly-parallel side roads (such as dual-carriageway 2-way spokes
-     * entering/exiting a roundabout ~10-42m apart) into a single clean gray branch, and drops
-     * ghost opposite-lane branches that run parallel on top of the active route itself.
+     * Consolidates raw intersection branches so:
+     * 1. Divided 2-way roads (both at roundabouts and along regular boulevards) merge into ONE clean gray line.
+     * 2. Ghost opposite-lane branches parallel to the active route polyline are dropped.
+     * 3. Inward-pointing roundabout ring tangents and crossing gray rays NEVER overlap in an X.
      */
     fun consolidateSideRoads(
         rawBranches: List<OsmIntersectionBranch>,
@@ -97,8 +98,12 @@ object OsmMiniMapProjector {
     ): List<OsmIntersectionBranch> {
         if (rawBranches.isEmpty()) return emptyList()
 
+        // Cluster roundabout anchor points into distinct roundabout centroids
+        val roundaboutCenters = clusterRoundaboutCenters(roundaboutAnchors)
+
         data class BranchMeta(
             val origin: GeoPoint,
+            val endPoint: GeoPoint,
             val bearingDeg: Double,
             val lengthM: Double,
             val isRoundabout: Boolean
@@ -107,32 +112,45 @@ object OsmMiniMapProjector {
         val candidates = rawBranches.mapNotNull { b ->
             val len = distanceMeters(b.origin, b.endPoint).coerceAtLeast(1.0)
             val bearing = bearingDegrees(b.origin, b.endPoint).toDouble()
-            val nearRoundabout = roundaboutAnchors.any { distanceMeters(it, b.origin) <= 65.0 }
+            val nearestRbCenter = roundaboutCenters.minByOrNull { distanceMeters(it, b.origin) }
+            val nearRoundabout = nearestRbCenter != null && distanceMeters(nearestRbCenter, b.origin) <= 75.0
 
-            // Drop ghost opposite-lane branch that parallels the active route polyline right next to it
+            // At a roundabout, drop rays that point INWARD across the roundabout ring (e.g., continuing ring chord)
+            if (nearRoundabout && nearestRbCenter != null) {
+                val distOriginToCenter = distanceMeters(b.origin, nearestRbCenter)
+                val probePt = destinationPoint(b.origin, bearing, 28.0)
+                val distProbeToCenter = distanceMeters(probePt, nearestRbCenter)
+                if (distOriginToCenter >= 8.0 && distProbeToCenter < distOriginToCenter + 4.0) {
+                    return@mapNotNull null
+                }
+            }
+
+            // Drop ghost opposite-lane branch that parallels or cuts back across the active route polyline
             if (routePolyline.size >= 2) {
-                val midPt = destinationPoint(b.origin, bearing, (len * 0.45).coerceAtMost(35.0))
-                val endSample = destinationPoint(b.origin, bearing, (len * 0.85).coerceAtMost(65.0))
-                val midIdx = findNearestPolylineIndex(routePolyline, midPt)
-                val endIdx = findNearestPolylineIndex(routePolyline, endSample)
-                val midDistToRoute = distanceMeters(midPt, routePolyline[midIdx])
-                val endDistToRoute = distanceMeters(endSample, routePolyline[endIdx])
-                if (midDistToRoute <= 22.0 && endDistToRoute <= 26.0) {
+                val p1 = destinationPoint(b.origin, bearing, (len * 0.30).coerceAtMost(24.0))
+                val p2 = destinationPoint(b.origin, bearing, (len * 0.60).coerceAtMost(45.0))
+                val p3 = destinationPoint(b.origin, bearing, (len * 0.90).coerceAtMost(65.0))
+                val d1 = distanceMeters(p1, routePolyline[findNearestPolylineIndex(routePolyline, p1)])
+                val d2 = distanceMeters(p2, routePolyline[findNearestPolylineIndex(routePolyline, p2)])
+                val d3 = distanceMeters(p3, routePolyline[findNearestPolylineIndex(routePolyline, p3)])
+                val closeCount = listOf(d1 <= 24.0, d2 <= 26.0, d3 <= 28.0).count { it }
+                if (closeCount >= 2) {
                     return@mapNotNull null
                 }
             }
 
             BranchMeta(
                 origin = b.origin,
+                endPoint = b.endPoint,
                 bearingDeg = bearing,
                 lengthM = len,
                 isRoundabout = nearRoundabout
             )
         }
 
-        // Cluster nearby parallel branches (e.g., incoming + outgoing lanes of a 2-way spoke at a roundabout)
+        // Cluster nearby parallel branches (both at roundabouts AND at divided 2-way roads outside roundabouts)
         val used = BooleanArray(candidates.size)
-        val merged = mutableListOf<OsmIntersectionBranch>()
+        val merged = mutableListOf<BranchMeta>()
 
         for (i in candidates.indices) {
             if (used[i]) continue
@@ -140,8 +158,8 @@ object OsmMiniMapProjector {
             val seed = candidates[i]
             val group = mutableListOf(seed)
 
-            val originDistThreshold = if (seed.isRoundabout) 46.0 else 28.0
-            val angleThreshold = if (seed.isRoundabout) 34.0 else 24.0
+            val originDistThreshold = if (seed.isRoundabout) 56.0 else 42.0
+            val angleThreshold = if (seed.isRoundabout) 44.0 else 32.0
 
             for (j in (i + 1) until candidates.size) {
                 if (used[j]) continue
@@ -159,18 +177,92 @@ object OsmMiniMapProjector {
             val sinSum = group.sumOf { sin(Math.toRadians(it.bearingDeg)) }
             val cosSum = group.sumOf { cos(Math.toRadians(it.bearingDeg)) }
             val avgBearing = ((Math.toDegrees(atan2(sinSum, cosSum)) + 360.0) % 360.0)
-            val avgLen = group.map { it.lengthM }.average().coerceIn(55.0, 90.0)
-
+            val avgLen = group.map { it.lengthM }.average().coerceIn(55.0, 80.0)
             val mergedOrigin = GeoPoint(avgLat, avgLon)
+            val mergedEnd = destinationPoint(mergedOrigin, avgBearing, avgLen)
+
             merged.add(
-                OsmIntersectionBranch(
+                BranchMeta(
                     origin = mergedOrigin,
-                    endPoint = destinationPoint(mergedOrigin, avgBearing, avgLen)
+                    endPoint = mergedEnd,
+                    bearingDeg = avgBearing,
+                    lengthM = avgLen,
+                    isRoundabout = group.any { it.isRoundabout }
                 )
             )
         }
 
-        return merged
+        // Final anti-crossing pass: prevent any two gray lines from overlapping/crossing each other in an X
+        val nonCrossing = mutableListOf<BranchMeta>()
+        for (candidate in merged) {
+            val crossesExisting = nonCrossing.any { existing ->
+                segmentsProperlyIntersect(
+                    candidate.origin,
+                    candidate.endPoint,
+                    existing.origin,
+                    existing.endPoint
+                )
+            }
+            if (!crossesExisting) {
+                nonCrossing.add(candidate)
+            }
+        }
+
+        return nonCrossing.map {
+            OsmIntersectionBranch(origin = it.origin, endPoint = it.endPoint)
+        }
+    }
+
+    private fun clusterRoundaboutCenters(anchors: List<GeoPoint>): List<GeoPoint> {
+        if (anchors.isEmpty()) return emptyList()
+        val used = BooleanArray(anchors.size)
+        val centers = mutableListOf<GeoPoint>()
+        for (i in anchors.indices) {
+            if (used[i]) continue
+            used[i] = true
+            val group = mutableListOf(anchors[i])
+            for (j in (i + 1) until anchors.size) {
+                if (used[j]) continue
+                if (distanceMeters(anchors[i], anchors[j]) <= 110.0) {
+                    used[j] = true
+                    group.add(anchors[j])
+                }
+            }
+            centers.add(GeoPoint(group.map { it.lat }.average(), group.map { it.lon }.average()))
+        }
+        return centers
+    }
+
+    /**
+     * Checks whether two road segments properly cross each other in local meter space
+     * (excluding shared endpoints within 3m so T/X junctions sharing one origin are unaffected).
+     */
+    private fun segmentsProperlyIntersect(
+        a1: GeoPoint,
+        a2: GeoPoint,
+        b1: GeoPoint,
+        b2: GeoPoint
+    ): Boolean {
+        if (distanceMeters(a1, b1) <= 3.0) return false
+        val cosLat = cos(Math.toRadians(a1.lat)).coerceAtLeast(0.1)
+        fun toXY(p: GeoPoint): Pair<Double, Double> =
+            ((p.lon - a1.lon) * 111_320.0 * cosLat) to ((p.lat - a1.lat) * 110_540.0)
+
+        val (ax1, ay1) = toXY(a1)
+        val (ax2, ay2) = toXY(a2)
+        val (bx1, by1) = toXY(b1)
+        val (bx2, by2) = toXY(b2)
+
+        val dAx = ax2 - ax1
+        val dAy = ay2 - ay1
+        val dBx = bx2 - bx1
+        val dBy = by2 - by1
+        val denom = dAx * dBy - dAy * dBx
+        if (kotlin.math.abs(denom) < 1e-6) return false
+
+        val t = ((bx1 - ax1) * dBy - (by1 - ay1) * dBx) / denom
+        val u = ((bx1 - ax1) * dAy - (by1 - ay1) * dAx) / denom
+        return t in 0.04..0.96 && u in 0.04..0.96
     }
 
     fun totalPolylineMeters(polyline: List<GeoPoint>): Double {

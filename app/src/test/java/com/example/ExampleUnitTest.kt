@@ -233,6 +233,84 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun osmMiniMapProjector_dropsInwardRoundaboutChordsAndCrossingRays() {
+        val center = com.example.model.GeoPoint(16.4637, 107.5909)
+        val northNode = OsmMiniMapProjector.destinationPoint(center, 0.0, 24.0)
+        val eastNode = OsmMiniMapProjector.destinationPoint(center, 90.0, 24.0)
+
+        val validNorthSpoke = com.example.model.OsmIntersectionBranch(
+            origin = northNode,
+            endPoint = OsmMiniMapProjector.destinationPoint(northNode, 0.0, 75.0)
+        )
+        // Chord shooting inward across the roundabout center
+        val inwardChord = com.example.model.OsmIntersectionBranch(
+            origin = eastNode,
+            endPoint = OsmMiniMapProjector.destinationPoint(eastNode, 260.0, 75.0)
+        )
+        // Two rays outside roundabout that cross each other in an X
+        val originA = OsmMiniMapProjector.destinationPoint(center, 180.0, 180.0)
+        val originB = OsmMiniMapProjector.destinationPoint(originA, 90.0, 20.0)
+        val crossA = com.example.model.OsmIntersectionBranch(
+            origin = originA,
+            endPoint = OsmMiniMapProjector.destinationPoint(originA, 45.0, 70.0)
+        )
+        val crossB = com.example.model.OsmIntersectionBranch(
+            origin = originB,
+            endPoint = OsmMiniMapProjector.destinationPoint(originB, 315.0, 70.0)
+        )
+
+        val consolidated = OsmMiniMapProjector.consolidateSideRoads(
+            rawBranches = listOf(validNorthSpoke, inwardChord, crossA, crossB),
+            routePolyline = emptyList(),
+            roundaboutAnchors = listOf(center)
+        )
+        // Expect validNorthSpoke + only ONE of the two crossing rays (inwardChord dropped, crossing pair deduplicated)
+        assertEquals(2, consolidated.size)
+    }
+
+    @Test
+    fun osmMiniMapProjector_mergesDualCarriagewayBoulevardOutsideRoundabout() {
+        val junctionSouth = com.example.model.GeoPoint(16.4637, 107.5909)
+        // Divided 2-way avenue crossing North-South route: second carriageway 24m north
+        val junctionNorth = OsmMiniMapProjector.destinationPoint(junctionSouth, 0.0, 24.0)
+        val route = listOf(
+            OsmMiniMapProjector.destinationPoint(junctionSouth, 180.0, 80.0),
+            junctionSouth,
+            junctionNorth,
+            OsmMiniMapProjector.destinationPoint(junctionNorth, 0.0, 80.0)
+        )
+
+        val rawBranches = listOf(
+            // South carriageway West + East
+            com.example.model.OsmIntersectionBranch(
+                origin = junctionSouth,
+                endPoint = OsmMiniMapProjector.destinationPoint(junctionSouth, 270.0, 70.0)
+            ),
+            com.example.model.OsmIntersectionBranch(
+                origin = junctionSouth,
+                endPoint = OsmMiniMapProjector.destinationPoint(junctionSouth, 90.0, 70.0)
+            ),
+            // North carriageway West + East (parallel 24m away)
+            com.example.model.OsmIntersectionBranch(
+                origin = junctionNorth,
+                endPoint = OsmMiniMapProjector.destinationPoint(junctionNorth, 272.0, 70.0)
+            ),
+            com.example.model.OsmIntersectionBranch(
+                origin = junctionNorth,
+                endPoint = OsmMiniMapProjector.destinationPoint(junctionNorth, 88.0, 70.0)
+            )
+        )
+
+        val consolidated = OsmMiniMapProjector.consolidateSideRoads(
+            rawBranches = rawBranches,
+            routePolyline = route,
+            roundaboutAnchors = emptyList()
+        )
+        // 2 pairs (4 raw branches) of divided boulevard collapse to 2 single gray lines (1 West, 1 East)
+        assertEquals(2, consolidated.size)
+    }
+
+    @Test
     fun osmMiniMapProjector_detectsOffRouteAndGuidesBackToMissedJunction() {
         val route = OsmMiniMapProjector.buildDefaultDemoRoute()
         val onRoutePoint = route.polyline[8]
